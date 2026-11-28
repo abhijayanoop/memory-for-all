@@ -77,6 +77,12 @@ def test_invalid_request_body(server):
     assert status == 400 and 'object' in body['error']
 
 
+def test_unresolved_projects_are_recorded(server):
+    status, _, state = request(server, '/finish', {'platform': 'claude', 'outcome': 'ok', 'unresolved_projects': 2})
+    assert status == 200 and state['last_counts']['unresolved_projects'] == 2
+    assert request(server, '/finish', {'platform': 'claude', 'outcome': 'ok', 'unresolved_projects': -1})[0] == 400
+
+
 def test_serve_cli_port(tmp_path, fake, monkeypatch):
     from memoryforall import cli, sync
     monkeypatch.setenv('MEMORYFORALL_CONFIG_DIR', str(tmp_path))
