@@ -19,7 +19,7 @@ export async function syncPlatform(platform: string, deps: any) {
     try { return await response.json(); } catch { throw new Error(`request ${path.split('?')[0]}: invalid JSON`); }
   };
   try {
-    const list = await reader.list(get);
+    const list = await reader.list(get, settings);
     const items = list.map((c: any) => ({chat_id:c.chat_id, updated:c.updated, archived:c.archived, project:c.project}));
     const needed = new Set<string>();
     for (let i = 0; i < items.length; i += 100) {

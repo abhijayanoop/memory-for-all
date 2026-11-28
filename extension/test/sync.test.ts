@@ -56,3 +56,23 @@ test('a malformed later chat preserves earlier saves and ignores extra fields', 
   expect(saved.map(c=>c.chat_id)).toEqual(['one']);
   expect(finishes).toEqual([{platform:'claude',outcome:'degraded',reason:'chat: missing current_leaf_message_uuid'}]);
 });
+
+test('Claude organization choice is requested only when needed and saved choices are reused', async () => {
+  const orgs = [{uuid:'one',name:'Personal'}, {uuid:'two',name:'Work'}];
+  let saved:string | undefined;
+  const requests:string[] = [], choices:any[] = [];
+  const deps = {fetch:async (path:string) => {requests.push(path); return new Response(JSON.stringify(path === '/api/organizations' ? orgs : []));}, program:{needs:async()=>({needed:[]}),save:async()=>({}),finish:async()=>({})},clock:{sleep:async()=>{},now:()=>0},settings:{getOrganization:async()=>saved, chooseOrganization:async (options:any[])=>{choices.push(options); return saved = 'two';}}};
+  await syncPlatform('claude',deps);
+  expect(choices).toEqual([orgs]);
+  expect(requests).toContain('/api/organizations/two/chat_conversations');
+  await syncPlatform('claude',deps);
+  expect(choices).toHaveLength(1);
+  saved = 'vanished';
+  await syncPlatform('claude',deps);
+  expect(choices).toHaveLength(2);
+  orgs.pop();
+  saved = undefined;
+  await syncPlatform('claude',deps);
+  expect(choices).toHaveLength(2);
+  expect(requests).toContain('/api/organizations/one/chat_conversations');
+});

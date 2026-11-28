@@ -1,5 +1,5 @@
 export interface Reader {
-  list(get: (path: string) => Promise<any>): Promise<any[]>;
+  list(get: (path: string) => Promise<any>, settings: any): Promise<any[]>;
   fetch(get: (path: string) => Promise<any>, item: any): Promise<any>;
   convert(item: any, chat: any): any;
   required: Record<string, string[]>;
@@ -13,11 +13,18 @@ export function claudeReader(): Reader {
   let base = '';
   return {
     required,
-    async list(get) {
+    async list(get, settings) {
       const orgs = await get('/api/organizations');
-      if (!Array.isArray(orgs) || orgs.length !== 1) throw new Error('Claude requires exactly one organization');
-      check(orgs[0], required.organization, 'organizations');
-      base = `/api/organizations/${encodeURIComponent(orgs[0].uuid)}/chat_conversations`;
+      if (!Array.isArray(orgs) || !orgs.length) throw new Error('organizations: expected a non-empty array');
+      for (const org of orgs) check(org, orgs.length > 1 ? ['uuid', 'name'] : required.organization, 'organizations');
+      let selected = orgs[0].uuid;
+      if (orgs.length > 1) {
+        await settings.setOrganizations?.(orgs.map(({uuid, name}:any) => ({uuid, name})));
+        selected = await settings.getOrganization?.();
+        if (!orgs.some((org:any) => org.uuid === selected)) selected = await settings.chooseOrganization(orgs.map(({uuid, name}:any) => ({uuid, name})));
+        if (!orgs.some((org:any) => org.uuid === selected)) throw new Error('organizations: invalid choice');
+      }
+      base = `/api/organizations/${encodeURIComponent(selected)}/chat_conversations`;
       const list = await get(base);
       if (!Array.isArray(list)) throw new Error('list: expected array');
       for (const c of list) check(c, required.list, 'list');
