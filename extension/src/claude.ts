@@ -1,5 +1,5 @@
 export interface Reader {
-  list(get: (path: string) => Promise<any>, settings: any): Promise<any[]>;
+  list(get: (path: string, optional?: boolean) => Promise<any>, settings: any): Promise<any[]>;
   fetch(get: (path: string) => Promise<any>, item: any): Promise<any>;
   convert(item: any, chat: any): any;
   required: Record<string, string[]>;
@@ -31,10 +31,8 @@ export function claudeReader(): Reader {
       for (const c of list) check(c, required.list, 'list');
       const names = new Map<string, string>();
       if (list.some((c:any) => c.project_uuid)) {
-        try {
-          const projects = await get(`/api/organizations/${encodeURIComponent(selected)}/projects`);
-          if (Array.isArray(projects)) for (const project of projects) if (typeof project.uuid === 'string' && typeof project.name === 'string' && project.name) names.set(project.uuid, project.name);
-        } catch { /* The project id is a usable fallback. */ }
+        const projects = await get(`/api/organizations/${encodeURIComponent(selected)}/projects`, true);
+        if (Array.isArray(projects)) for (const project of projects) if (typeof project.uuid === 'string' && typeof project.name === 'string' && project.name) names.set(project.uuid, project.name);
       }
       return list.map((c:any) => {
         if (c.project_uuid && !names.has(c.project_uuid)) this.unresolvedProjects!++;

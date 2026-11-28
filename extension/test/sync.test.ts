@@ -16,6 +16,18 @@ test('Claude updates marks and uses the project name or unresolved id', async ()
   expect(program.finishes.at(-1).unresolved_projects).toBe(1);
 });
 
+test('a rate-limited project lookup interrupts the sync', async () => {
+  const finishes:any[] = [];
+  let lookups = 0;
+  const item = {uuid:'one',name:'Chat',created_at:'2025-01-01T00:00:00Z',updated_at:'2025-01-02T00:00:00Z',is_archived:false,project_uuid:'p1'};
+  await expect(syncPlatform('claude',{fetch:async (path:string) => {
+    if (path.endsWith('/projects')) { lookups++; return new Response('',{status:429}); }
+    return new Response(JSON.stringify(path === '/api/organizations' ? [{uuid:'org'}] : [item]));
+  },program:{finish:async (body:any)=>finishes.push(body)},clock:{sleep:async()=>{},now:()=>0},settings:{}})).rejects.toThrow('rate limit retries exhausted');
+  expect(lookups).toBe(4);
+  expect(finishes).toEqual([{platform:'claude',outcome:'interrupted'}]);
+});
+
 test('ChatGPT full sync updates marks and resolves project names', async () => {
   const { FakeProgram } = await import('./fake-program');
   const program = new FakeProgram();

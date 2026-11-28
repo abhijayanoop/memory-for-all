@@ -7,7 +7,7 @@ export async function syncPlatform(platform: string, deps: any) {
   let last = -Infinity, token:string | undefined;
   class LoggedOut extends Error {}
   class Interrupted extends Error {}
-  const get = async (path: string) => {
+  const get = async (path: string, optional = false) => {
     let response: Response;
     let retries = 0, serverRetries = 0;
     while (true) {
@@ -27,8 +27,8 @@ export async function syncPlatform(platform: string, deps: any) {
       break;
     }
     if (response.status === 401 || response.status === 403 || response.redirected && response.url.includes('/login') || response.ok && response.headers.get('content-type')?.includes('text/html')) throw new LoggedOut(`please log in to ${platform === 'claude' ? 'claude.ai' : 'chatgpt.com'}`);
-    if (!response.ok) throw new Error(`request ${path.split('?')[0]}: HTTP ${response.status}`);
-    try { return await response.json(); } catch { throw new Error(`request ${path.split('?')[0]}: invalid JSON`); }
+    if (!response.ok) { if (optional) return null; throw new Error(`request ${path.split('?')[0]}: HTTP ${response.status}`); }
+    try { return await response.json(); } catch { if (optional) return null; throw new Error(`request ${path.split('?')[0]}: invalid JSON`); }
   };
   try {
     let reader:any = claudeReader();

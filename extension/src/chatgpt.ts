@@ -29,10 +29,8 @@ export function chatgptReader(watermark:string | null, full:boolean): Reader & {
         if (!item.project) continue;
         if (!names.has(item.project)) {
           let name = item.project;
-          try {
-            const result = await get(`/backend-api/gizmos/${encodeURIComponent(item.project)}`);
-            if (result?.gizmo?.id === item.project && typeof result.gizmo.display?.name === 'string' && result.gizmo.display.name) name = result.gizmo.display.name;
-          } catch { /* The project id is a usable fallback. */ }
+          const result = await get(`/backend-api/gizmos/${encodeURIComponent(item.project)}`, true);
+          if (result?.gizmo?.id === item.project && typeof result.gizmo.display?.name === 'string' && result.gizmo.display.name) name = result.gizmo.display.name;
           names.set(item.project, name);
         }
         const id = item.project;
