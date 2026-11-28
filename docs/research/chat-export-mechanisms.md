@@ -99,3 +99,7 @@ Layered design:
 ### ChatGPT reader verification (2026-11-28)
 
 The default list's inclusion of archived chats and the complete set of rich-UI tags remain unverified: no live account responses were available for this implementation. The reader tests use synthetic snippets, not scrubbed snippets from the user's real answers. A live check is still needed before relying on archive discovery or exact rich-UI rendering.
+
+### Export ZIP verification (2026-11-28)
+
+Real export ZIPs were not available for either Platform. Secondary evidence describes a `conversations.json` array for ChatGPT and Claude; the exact ZIP paths and numbered shard names for both remain unverified. The importer accepts `conversations.json` and numbered `conversations-N.json` or `conversations_N.json` files. Verify these against real downloads before relying on large exports.

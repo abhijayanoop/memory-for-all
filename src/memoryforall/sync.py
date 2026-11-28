@@ -83,7 +83,14 @@ def make_server(kb, port=DEFAULT_PORT):
                 with lock:
                     if self.path == '/save':
                         conversation = validate(data.get('conversation'))
-                        saved = kb.save(conversation)
+                        path = kb._find(conversation.platform, conversation.chat_id) if data.get('export') is True else None
+                        old = parse(path.read_text(encoding='utf-8'))[0] if path else None
+                        if old and conversation.updated <= old.updated:
+                            saved = 'unchanged'
+                        else:
+                            if old and conversation.platform == 'claude':
+                                conversation.project = old.project
+                            saved = kb.save(conversation)
                         key = saved.split('+')[-1]
                         platform_counts = counts[conversation.platform]
                         platform_counts[key] = platform_counts.get(key, 0) + 1
@@ -116,7 +123,7 @@ def needs(kb, data):
         updated = _utc(item.get('updated'))
         path = kb._find(platform, item['chat_id'])
         old = parse(path.read_text(encoding='utf-8')) if path else None
-        if not old or updated > old[0].updated or item['archived'] != old[0].archived or item.get('project') != old[0].project:
+        if not old or updated > old[0].updated or (data.get('export') is not True and (item['archived'] != old[0].archived or item.get('project') != old[0].project)):
             needed.append(item['chat_id'])
     return {'needed': needed}
 
