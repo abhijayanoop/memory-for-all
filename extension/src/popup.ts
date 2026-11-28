@@ -1,5 +1,8 @@
 const progress = document.querySelector('#progress')!;
-const show = async () => {const state = await chrome.storage.local.get('progress'); progress.textContent = state.progress || '';};
+const organization = document.querySelector<HTMLDivElement>('#organization')!;
+const select = document.querySelector<HTMLSelectElement>('#organizations')!;
+const show = async () => {const state = await chrome.storage.local.get(['progress','chooseClaudeOrganization','claudeOrganizations']); progress.textContent = state.progress || ''; organization.hidden = !state.chooseClaudeOrganization; select.replaceChildren(...(state.claudeOrganizations || []).map((org:any) => new Option(org.name, org.uuid)));};
+document.querySelector('#choose')!.addEventListener('click', () => chrome.storage.local.set({claudeOrganization:select.value}));
 chrome.storage.onChanged.addListener(show);
 show();
 document.querySelector('#sync')!.addEventListener('click', async () => {
