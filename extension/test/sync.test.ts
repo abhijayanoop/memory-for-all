@@ -67,3 +67,38 @@ test('ChatGPT incremental sync stops at the watermark, while full sync reads all
   expect(pages).toBe(3);
   expect(program.finishes[1].full_list).toHaveLength(101);
 });
+
+test('login responses finish as logged out', async () => {
+  const finishes:any[] = [];
+  await expect(syncPlatform('claude', {fetch:async()=>new Response('',{status:401}),program:{finish:async (body:any)=>finishes.push(body)},clock:{sleep:async()=>{},now:()=>0},settings:{}})).rejects.toThrow('please log in to claude.ai');
+  expect(finishes).toEqual([{platform:'claude',outcome:'logged_out'}]);
+});
+
+test('a malformed later chat preserves earlier saves and ignores extra fields', async () => {
+  const saved:any[] = [], finishes:any[] = [];
+  const list = ['one','two'].map(uuid=>({uuid,name:uuid,created_at:'2025-01-01T00:00:00Z',updated_at:'2025-01-02T00:00:00Z',is_archived:false,project_uuid:null,extra:true}));
+  const program = {needs:async ({items}:any)=>({needed:items.map((i:any)=>i.chat_id)}),save:async ({conversation}:any)=>saved.push(conversation),finish:async (body:any)=>finishes.push(body)};
+  await expect(syncPlatform('claude',{fetch:async (path:string)=>new Response(JSON.stringify(path.endsWith('organizations') ? [{uuid:'org',extra:true}] : path.includes('/one?') ? {current_leaf_message_uuid:null,chat_messages:[],extra:true} : path.includes('/two?') ? {chat_messages:[]} : list)),program,clock:{sleep:async()=>{},now:()=>0},settings:{}})).rejects.toThrow('chat: missing current_leaf_message_uuid');
+  expect(saved.map(c=>c.chat_id)).toEqual(['one']);
+  expect(finishes).toEqual([{platform:'claude',outcome:'degraded',reason:'chat: missing current_leaf_message_uuid'}]);
+});
+
+test('Claude organization choice is requested only when needed and saved choices are reused', async () => {
+  const orgs = [{uuid:'one',name:'Personal'}, {uuid:'two',name:'Work'}];
+  let saved:string | undefined;
+  const requests:string[] = [], choices:any[] = [];
+  const deps = {fetch:async (path:string) => {requests.push(path); return new Response(JSON.stringify(path === '/api/organizations' ? orgs : []));}, program:{needs:async()=>({needed:[]}),save:async()=>({}),finish:async()=>({})},clock:{sleep:async()=>{},now:()=>0},settings:{getOrganization:async()=>saved, chooseOrganization:async (options:any[])=>{choices.push(options); return saved = 'two';}}};
+  await syncPlatform('claude',deps);
+  expect(choices).toEqual([orgs]);
+  expect(requests).toContain('/api/organizations/two/chat_conversations');
+  await syncPlatform('claude',deps);
+  expect(choices).toHaveLength(1);
+  saved = 'vanished';
+  await syncPlatform('claude',deps);
+  expect(choices).toHaveLength(2);
+  orgs.pop();
+  saved = undefined;
+  await syncPlatform('claude',deps);
+  expect(choices).toHaveLength(2);
+  expect(requests).toContain('/api/organizations/one/chat_conversations');
+});

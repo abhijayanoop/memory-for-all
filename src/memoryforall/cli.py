@@ -262,6 +262,8 @@ def main(argv=None, embedder=None, embedders=EMBEDDERS, writer=None) -> int:
         print(f"chunks: {len(kb.chunks())}")
         for pl in ("chatgpt", "claude"):
             state = sync_state[pl]
+            if state['logged_out']:
+                print(f"please log in to {'claude.ai' if pl == 'claude' else pl}")
             if state['degraded_reason']:
                 print(f"{pl} sync degraded since {state['degraded_since']}: {state['degraded_reason']}")
             else:

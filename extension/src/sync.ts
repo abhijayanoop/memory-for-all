@@ -4,12 +4,19 @@ export async function syncPlatform(platform: string, deps: any) {
   if (platform !== 'claude' && platform !== 'chatgpt') throw new Error('Unsupported platform');
   const {fetch, program, clock, settings} = deps;
   let last = -Infinity, token:string | undefined;
+  class LoggedOut extends Error {}
   const get = async (path: string) => {
     await clock.sleep(Math.max(0, 500 - (clock.now() - last)));
     last = clock.now();
-    const response = await fetch(path, token ? {headers:{Authorization:`Bearer ${token}`}} : undefined);
-    if (!response.ok) throw new Error(`Claude request failed: ${response.status}`);
-    return response.json();
+    let response = await fetch(path, token ? {headers:{Authorization:`Bearer ${token}`}} : undefined);
+    if (response.status >= 500) {
+      await clock.sleep(500);
+      last = clock.now();
+      response = await fetch(path, token ? {headers:{Authorization:`Bearer ${token}`}} : undefined);
+    }
+    if (response.status === 401 || response.status === 403 || response.redirected && response.url.includes('/login') || response.ok && response.headers.get('content-type')?.includes('text/html')) throw new LoggedOut(`please log in to ${platform === 'claude' ? 'claude.ai' : 'chatgpt.com'}`);
+    if (!response.ok) throw new Error(`request ${path.split('?')[0]}: HTTP ${response.status}`);
+    try { return await response.json(); } catch { throw new Error(`request ${path.split('?')[0]}: invalid JSON`); }
   };
   try {
     let reader:any = claudeReader();
@@ -20,7 +27,7 @@ export async function syncPlatform(platform: string, deps: any) {
       const state = program.state ? await program.state() : {};
       reader = chatgptReader(state.chatgpt?.watermark ?? null, !!settings.full);
     }
-    const list = await reader.list(get);
+    const list = await reader.list(get, settings);
     const items = list.map((c: any) => ({chat_id:c.chat_id, updated:c.updated, archived:c.archived, project:c.project}));
     const needed = new Set<string>();
     for (let i = 0; i < items.length; i += 100) {
@@ -41,7 +48,7 @@ export async function syncPlatform(platform: string, deps: any) {
     if (watermark) finish.watermark = watermark;
     return await program.finish(finish);
   } catch (error) {
-    await program.finish({platform, outcome:'degraded', reason:error instanceof Error ? error.message : String(error)});
+    await program.finish(error instanceof LoggedOut ? {platform, outcome:'logged_out'} : {platform, outcome:'degraded', reason:error instanceof Error ? error.message : String(error)});
     throw error;
   }
 }
