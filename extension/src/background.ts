@@ -8,17 +8,17 @@ const state = async () => {
   await chrome.action.setBadgeText({text:Object.values(data).some((s:any) => s.degraded_reason) ? '!' : ''});
   return data;
 };
-const coordinator = createCoordinator(async platform => {
+const coordinator = createCoordinator(async (platform, full) => {
   const host = platform === 'claude' ? 'claude.ai' : 'chatgpt.com';
   const [tab] = await chrome.tabs.query({url:`https://${host}/*`});
   if (!tab?.id) throw new Error(`Open ${host} to sync ${platform === 'claude' ? 'Claude' : 'ChatGPT'}`);
   await state();
-  const result = await chrome.tabs.sendMessage(tab.id,{kind:'sync', platform});
+  const result = await chrome.tabs.sendMessage(tab.id,{kind:'sync', platform, full});
   if (result?.error) throw new Error(result.error);
-});
-const start = async (platform:string, automatic:boolean) => {
+}, {get: async key => (await chrome.storage.local.get(key))[key], set: async (key, value) => { await chrome.storage.local.set({[key]:value}); }});
+const start = async (platform:string, automatic:boolean, full = false) => {
   const settings = await chrome.storage.local.get(['noticeAccepted','autoSync']);
-  return coordinator.start(platform, automatic, !!settings.noticeAccepted, !!settings.autoSync);
+  return coordinator.start(platform, automatic, !!settings.noticeAccepted, !!settings.autoSync, full);
 };
 chrome.tabs.onUpdated.addListener((_id, change, tab) => {
   if (change.status !== 'complete' || !tab.url) return;
@@ -29,7 +29,7 @@ chrome.tabs.onUpdated.addListener((_id, change, tab) => {
 state().catch(() => {});
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message.kind === 'start') {
-    start(message.platform, false).then(body => reply({body}), error => reply({error:error.message}));
+    start(message.platform, false, message.full).then(body => reply({body}), error => reply({error:error.message}));
     return true;
   }
   if (message.kind === 'state') {
@@ -37,7 +37,7 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     return true;
   }
   if (message.kind !== 'program') return;
-  fetch(`http://127.0.0.1:8765/${message.path}`, {method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(message.body)})
+  fetch(`http://127.0.0.1:8765/${message.path}`, message.path === 'state' ? {} : {method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(message.body)})
     .catch(() => { throw new Error(appError); })
     .then(async response => { const body = await response.json(); if (!response.ok) throw new Error(body.error || 'Program request failed'); return body; })
     .then(async body => { if (message.path === 'finish') await state(); return body; })

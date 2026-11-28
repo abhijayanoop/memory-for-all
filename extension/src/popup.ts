@@ -19,8 +19,8 @@ document.querySelector('#accept')!.addEventListener('click', () => chrome.storag
 document.querySelector('#choose')!.addEventListener('click', () => chrome.storage.local.set({claudeOrganization:select.value}));
 chrome.storage.onChanged.addListener(show);
 show();
-for (const [id, platform] of [['sync','claude'],['sync-chatgpt','chatgpt']]) document.querySelector(`#${id}`)!.addEventListener('click', async () => {
-  const result = await chrome.runtime.sendMessage({kind:'start', platform});
+for (const [id, platform, full] of [['sync','claude',false],['sync-chatgpt','chatgpt',false],['chatgpt-full','chatgpt',true]] as const) document.querySelector(`#${id}`)!.addEventListener('click', async () => {
+  const result = await chrome.runtime.sendMessage({kind:'start', platform, full});
   progress.textContent = result.error || (result.body === 'notice required' ? 'Accept the notice before syncing.' : result.body === 'already running' ? 'Sync already running.' : 'Sync complete.');
   show();
 });
