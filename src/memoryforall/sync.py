@@ -1,8 +1,9 @@
 """Local HTTP handshake for browser extensions."""
 import json
+import logging
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Lock
+from threading import Lock, Thread
 from datetime import datetime, timezone
 from .kb import PLATFORMS, _utc, parse, validate
 
@@ -12,6 +13,31 @@ DEFAULT_PORT = 8765
 def make_server(kb, port=DEFAULT_PORT):
     lock = Lock()
     counts = {p: {} for p in PLATFORMS}
+    refresh_lock = Lock()
+    running = False
+    pending = False
+
+    def refresh():
+        nonlocal running, pending
+        while True:
+            try:
+                kb.refresh_index()
+            except Exception:
+                logging.exception('Background index refresh failed')
+            with refresh_lock:
+                if not pending:
+                    running = False
+                    return
+                pending = False
+
+    def schedule_refresh():
+        nonlocal running, pending
+        with refresh_lock:
+            if running:
+                pending = True
+            else:
+                running = True
+                Thread(target=refresh, daemon=True).start()
 
     class Handler(BaseHTTPRequestHandler):
         def origin(self):
@@ -64,6 +90,7 @@ def make_server(kb, port=DEFAULT_PORT):
                         result = {'result': saved}
                     elif self.path == '/finish':
                         result = finish(kb, data, counts)
+                        schedule_refresh()
                     elif self.path == '/needs':
                         result = needs(kb, data)
                     else:
