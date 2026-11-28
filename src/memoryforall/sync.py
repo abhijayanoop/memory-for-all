@@ -163,6 +163,9 @@ def finish(kb, data, counts):
     if full_list is not None and (not isinstance(full_list, list) or any(
             not isinstance(i, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', i) for i in full_list)):
         raise ValueError('invalid full_list')
+    unresolved_projects = data.get('unresolved_projects', 0)
+    if type(unresolved_projects) is not int or unresolved_projects < 0:
+        raise ValueError('invalid unresolved_projects')
     state = read_state(kb)
     current = state[platform]
     now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -179,6 +182,8 @@ def finish(kb, data, counts):
             elif c.chat_id not in present and not gone:
                 kb.mark_gone(platform, c.chat_id, now)
     current['last_counts'] = counts[platform].copy()
+    if unresolved_projects:
+        current['last_counts']['unresolved_projects'] = unresolved_projects
     if outcome in ('ok', 'degraded', 'logged_out'):
         current['logged_out'] = outcome == 'logged_out'
     if outcome == 'ok':

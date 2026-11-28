@@ -3,6 +3,7 @@ export interface Reader {
   fetch(get: (path: string) => Promise<any>, item: any): Promise<any>;
   convert(item: any, chat: any): any;
   required: Record<string, string[]>;
+  unresolvedProjects?: number;
 }
 const required = {organization:['uuid'], list:['uuid','name','created_at','updated_at','is_archived','project_uuid'], chat:['current_leaf_message_uuid','chat_messages'], message:['uuid','parent_message_uuid','sender']};
 function check(object:any, fields:string[], step:string) {
@@ -12,7 +13,7 @@ function check(object:any, fields:string[], step:string) {
 export function claudeReader(): Reader {
   let base = '';
   return {
-    required,
+    required, unresolvedProjects:0,
     async list(get, settings) {
       const orgs = await get('/api/organizations');
       if (!Array.isArray(orgs) || !orgs.length) throw new Error('organizations: expected a non-empty array');
@@ -28,7 +29,17 @@ export function claudeReader(): Reader {
       const list = await get(base);
       if (!Array.isArray(list)) throw new Error('list: expected array');
       for (const c of list) check(c, required.list, 'list');
-      return list.map((c:any) => ({chat_id:c.uuid,title:c.name,created:c.created_at,updated:c.updated_at,archived:c.is_archived,project:c.project_uuid}));
+      const names = new Map<string, string>();
+      if (list.some((c:any) => c.project_uuid)) {
+        try {
+          const projects = await get(`/api/organizations/${encodeURIComponent(selected)}/projects`);
+          if (Array.isArray(projects)) for (const project of projects) if (typeof project.uuid === 'string' && typeof project.name === 'string' && project.name) names.set(project.uuid, project.name);
+        } catch { /* The project id is a usable fallback. */ }
+      }
+      return list.map((c:any) => {
+        if (c.project_uuid && !names.has(c.project_uuid)) this.unresolvedProjects!++;
+        return {chat_id:c.uuid,title:c.name,created:c.created_at,updated:c.updated_at,archived:c.is_archived,project:names.get(c.project_uuid) ?? c.project_uuid};
+      });
     },
     fetch(get, item) { return get(`${base}/${encodeURIComponent(item.chat_id)}?tree=True&rendering_mode=messages`); },
     convert(item, chat) {

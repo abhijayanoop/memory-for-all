@@ -1,6 +1,36 @@
 import { expect, test } from 'vitest';
 import { syncPlatform } from '../src/sync';
 
+test('Claude updates marks and uses the project name or unresolved id', async () => {
+  const { FakeProgram } = await import('./fake-program');
+  const program = new FakeProgram();
+  const item = {uuid:'one',name:'Chat',created_at:'2025-01-01T00:00:00Z',updated_at:'2025-01-02T00:00:00Z',is_archived:false,project_uuid:null as string | null};
+  const deps = {fetch:async (path:string) => new Response(JSON.stringify(path === '/api/organizations' ? [{uuid:'org'}] : path.endsWith('/projects') ? [{uuid:'p1',name:'Project One'}] : path.includes('chat_conversations/') ? {current_leaf_message_uuid:null,chat_messages:[]} : [item])),program,clock:{sleep:async()=>{},now:()=>0},settings:{}};
+  await syncPlatform('claude',deps);
+  item.is_archived = true; item.project_uuid = 'p1';
+  await syncPlatform('claude',deps);
+  expect(program.saved.get('one')).toMatchObject({archived:true,project:'Project One'});
+  item.project_uuid = 'missing';
+  await syncPlatform('claude',deps);
+  expect(program.saved.get('one').project).toBe('missing');
+  expect(program.finishes.at(-1).unresolved_projects).toBe(1);
+});
+
+test('ChatGPT full sync updates marks and resolves project names', async () => {
+  const { FakeProgram } = await import('./fake-program');
+  const program = new FakeProgram();
+  const item = {id:'one',title:'Chat',create_time:1735689600,update_time:1735776000,is_archived:false,gizmo_id:null as string | null};
+  const deps = {fetch:async (path:string) => new Response(JSON.stringify(path === '/api/auth/session' ? {accessToken:'token'} : path.startsWith('/backend-api/conversations?') ? {items:[item]} : path.includes('/gizmos/') ? {gizmo:{id:'p1',display:{name:'Project One'}}} : {current_node:null,mapping:{}})),program,clock:{sleep:async()=>{},now:()=>0},settings:{full:true}};
+  await syncPlatform('chatgpt',deps);
+  item.is_archived = true; item.gizmo_id = 'p1';
+  await syncPlatform('chatgpt',deps);
+  expect(program.saved.get('one')).toMatchObject({archived:true,project:'Project One'});
+  item.gizmo_id = 'missing';
+  await syncPlatform('chatgpt',deps);
+  expect(program.saved.get('one').project).toBe('missing');
+  expect(program.finishes.at(-1).unresolved_projects).toBe(1);
+});
+
 test('first Claude sync saves the active branch and finishes with the full list', async () => {
   const chats = [{uuid:'chat-1',name:'Example',created_at:'2025-01-01T00:00:00Z',updated_at:'2025-01-02T00:00:00Z',is_archived:false,project_uuid:null}];
   const chat = {...chats[0], current_leaf_message_uuid:'m3', chat_messages:[

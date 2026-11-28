@@ -58,6 +58,7 @@ export async function syncPlatform(platform: string, deps: any) {
     const finish:any = {platform, outcome:'ok'};
     if (platform === 'claude' || reader.fullList) finish.full_list = items.map((item:any) => item.chat_id);
     if (watermark) finish.watermark = watermark;
+    if (reader.unresolvedProjects) finish.unresolved_projects = reader.unresolvedProjects;
     return await program.finish(finish);
   } catch (error) {
     await program.finish(error instanceof Interrupted ? {platform, outcome:'interrupted'} : error instanceof LoggedOut ? {platform, outcome:'logged_out'} : {platform, outcome:'degraded', reason:error instanceof Error ? error.message : String(error)});
