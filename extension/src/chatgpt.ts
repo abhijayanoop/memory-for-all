@@ -8,9 +8,9 @@ const date = (value:any) => value == null ? null : new Date(value * 1000).toISOS
 function plain(text:string) {
   return text.replace(/<Entity\b[^>]*\bvalue="([^"]*)"[^>]*\/>/gi, '$1').replace(/<[^>]+>/g, '');
 }
-export function chatgptReader(watermark:string | null, full:boolean): Reader & {fullList:boolean} {
+export function chatgptReader(watermark:string | null, full:boolean): Reader & {fullList:boolean; unresolvedProjects:number} {
   return {
-    required, fullList:true,
+    required, fullList:true, unresolvedProjects:0,
     async list(get) {
       const items:any[] = [];
       for (let offset = 0;; offset += 100) {
@@ -19,11 +19,25 @@ export function chatgptReader(watermark:string | null, full:boolean): Reader & {
         for (const c of page.items) {
           check(c, required.list, 'list');
           const updated = date(c.update_time);
-          if (!full && watermark && updated <= watermark) { this.fullList = false; return items; }
+          if (!full && watermark && updated <= watermark) { this.fullList = false; break; }
           items.push({chat_id:c.id,title:c.title,created:date(c.create_time),updated,archived:c.is_archived,project:c.gizmo_id});
         }
-        if (page.items.length < 100) return items;
+        if (!this.fullList || page.items.length < 100) break;
       }
+      const names = new Map<string, string>();
+      for (const item of items) {
+        if (!item.project) continue;
+        if (!names.has(item.project)) {
+          let name = item.project;
+          const result = await get(`/backend-api/gizmos/${encodeURIComponent(item.project)}`, true);
+          if (result?.gizmo?.id === item.project && typeof result.gizmo.display?.name === 'string' && result.gizmo.display.name) name = result.gizmo.display.name;
+          names.set(item.project, name);
+        }
+        const id = item.project;
+        item.project = names.get(id);
+        if (item.project === id) this.unresolvedProjects++;
+      }
+      return items;
     },
     fetch(get, item) { return get(`/backend-api/conversation/${encodeURIComponent(item.chat_id)}`); },
     convert(item, chat) {

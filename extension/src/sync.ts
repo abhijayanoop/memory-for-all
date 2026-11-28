@@ -15,13 +15,13 @@ export async function syncPlatform(platform: string, deps: any) {
   };
   class LoggedOut extends Error {}
   class Interrupted extends Error {}
-  const get = async (path: string) => {
+  const get = async (path: string, optional = false) => {
     let response: Response;
     let retries = 0, serverRetries = 0;
     while (true) {
       await clock.sleep(Math.max(0, REQUEST_GAP_MS - (clock.now() - last)));
       last = clock.now();
-      requestPath = path.split('?')[0].replace(/(\/organizations\/)[^/]+(?=\/)/, '$1{id}').replace(/(\/chat_conversations\/|\/conversation\/)[^/]+$/, '$1{id}');
+      requestPath = path.split('?')[0].replace(/(\/organizations\/)[^/]+(?=\/)/, '$1{id}').replace(/(\/chat_conversations\/|\/conversation\/|\/gizmos\/)[^/]+$/, '$1{id}');
       responseBody = null; status = null;
       response = await fetch(path, token ? {headers:{Authorization:`Bearer ${token}`}} : undefined);
       status = response.status;
@@ -38,8 +38,8 @@ export async function syncPlatform(platform: string, deps: any) {
       break;
     }
     if (response.status === 401 || response.status === 403 || response.redirected && response.url.includes('/login') || response.ok && response.headers.get('content-type')?.includes('text/html')) throw new LoggedOut(`please log in to ${platform === 'claude' ? 'claude.ai' : 'chatgpt.com'}`);
-    if (!response.ok) throw new Error(`request ${path.split('?')[0]}: HTTP ${response.status}`);
-    try { responseBody = await response.json(); return responseBody; } catch { throw new Error(`request ${path.split('?')[0]}: invalid JSON`); }
+    if (!response.ok) { if (optional) return null; throw new Error(`request ${path.split('?')[0]}: HTTP ${response.status}`); }
+    try { responseBody = await response.json(); return responseBody; } catch { if (optional) return null; throw new Error(`request ${path.split('?')[0]}: invalid JSON`); }
   };
   try {
     let reader:any = claudeReader();
@@ -69,6 +69,7 @@ export async function syncPlatform(platform: string, deps: any) {
     const finish:any = {platform, outcome:'ok'};
     if (platform === 'claude' || reader.fullList) finish.full_list = items.map((item:any) => item.chat_id);
     if (watermark) finish.watermark = watermark;
+    if (reader.unresolvedProjects) finish.unresolved_projects = reader.unresolvedProjects;
     return await program.finish(finish);
   } catch (error) {
     if (!(error instanceof Interrupted) && !(error instanceof LoggedOut)) {
