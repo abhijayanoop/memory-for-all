@@ -22,5 +22,4 @@ show();
 for (const [id, platform, full] of [['sync','claude',false],['sync-chatgpt','chatgpt',false],['chatgpt-full','chatgpt',true]] as const) document.querySelector(`#${id}`)!.addEventListener('click', async () => {
   const result = await chrome.runtime.sendMessage({kind:'start', platform, full});
   progress.textContent = result.error || (result.body === 'notice required' ? 'Accept the notice before syncing.' : result.body === 'already running' ? 'Sync already running.' : 'Sync complete.');
-  show();
 });
