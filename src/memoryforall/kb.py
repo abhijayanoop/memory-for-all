@@ -40,6 +40,8 @@ class Conversation:
     created: str
     updated: str
     messages: list[Message]
+    archived: bool = False
+    project: str | None = None
 
 
 def _utc(value) -> str:
@@ -64,6 +66,10 @@ def validate(data) -> Conversation:
     title = data.get("title")
     if title is not None and not isinstance(title, str):
         raise ValueError("title must be a string or null")
+    if not isinstance(data.get("archived", False), bool):
+        raise ValueError("archived must be a boolean")
+    if data.get("project") is not None and not isinstance(data["project"], str):
+        raise ValueError("project must be a string or null")
     msgs = data.get("messages")
     if not isinstance(msgs, list):
         raise ValueError("messages must be a list")
@@ -79,7 +85,8 @@ def validate(data) -> Conversation:
         t = m.get("time")
         out.append(Message(m["sender"], None if t is None else _utc(t), text, atts))
     return Conversation(data["platform"], chat_id, title or "untitled",
-                        _utc(data.get("created")), _utc(data.get("updated")), out)
+                        _utc(data.get("created")), _utc(data.get("updated")), out,
+                        data.get("archived", False), data.get("project"))
 
 
 def slug(title: str) -> str:
@@ -91,7 +98,12 @@ def slug(title: str) -> str:
 def render(c: Conversation, notes: str = "") -> str:
     out = (f"---\nplatform: {c.platform}\nchat_id: {json.dumps(c.chat_id)}\n"
            f"title: {json.dumps(c.title, ensure_ascii=False)}\n"
-           f"created: {c.created}\nupdated: {c.updated}\nstatus: on platform\n---\n\n")
+           f"created: {c.created}\nupdated: {c.updated}\nstatus: on platform\n")
+    if c.archived:
+        out += "archived: true\n"
+    if c.project is not None:
+        out += f"project: {json.dumps(c.project, ensure_ascii=False)}\n"
+    out += "---\n\n"
     for m in c.messages:
         head = f"### {m.sender.capitalize()}" + (f" · {m.time}" if m.time else "")
         out += head + "\n" + m.text + "\n" + "".join(f"attachment: {a} (not saved)\n" for a in m.attachments) + "\n"
@@ -121,7 +133,8 @@ def parse(text: str) -> tuple[Conversation, str] | None:
             lines.pop()
         msgs.append(Message(h.group(1).lower(), h.group(2), "\n".join(lines), atts))
     return Conversation(meta["platform"], json.loads(meta["chat_id"]), json.loads(meta["title"]),
-                        meta["created"], meta["updated"], msgs), notes
+                        meta["created"], meta["updated"], msgs, meta.get("archived") == "true",
+                        json.loads(meta["project"]) if "project" in meta else None), notes
 
 
 @dataclass
@@ -187,7 +200,8 @@ class KnowledgeBase:
         notes = ""
         if path:
             old = parse(path.read_text(encoding="utf-8"))
-            if old and old[0].updated >= c.updated:
+            if (old and old[0].updated >= c.updated and old[0].archived == c.archived
+                    and old[0].project == c.project):
                 return "unchanged"
             notes = old[1] if old else ""
         dest = self.folder / c.platform / c.created[:7] / f"{c.created[:10]}-{slug(c.title)}-{c.chat_id}.md"
