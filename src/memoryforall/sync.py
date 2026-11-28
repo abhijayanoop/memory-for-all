@@ -3,6 +3,7 @@ import json
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
+from datetime import datetime, timezone
 from .kb import PLATFORMS, _utc, parse, validate
 
 DEFAULT_PORT = 8765
@@ -10,6 +11,7 @@ DEFAULT_PORT = 8765
 
 def make_server(kb, port=DEFAULT_PORT):
     lock = Lock()
+    counts = {p: {} for p in PLATFORMS}
 
     class Handler(BaseHTTPRequestHandler):
         def origin(self):
@@ -22,7 +24,7 @@ def make_server(kb, port=DEFAULT_PORT):
             if self.origin():
                 self.send_header('Access-Control-Allow-Origin', self.origin())
                 self.send_header('Vary', 'Origin')
-                self.send_header('Access-Control-Allow-Methods', 'POST, OPTIONS')
+                self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
                 self.send_header('Access-Control-Allow-Headers', 'Content-Type')
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(data)))
@@ -31,6 +33,16 @@ def make_server(kb, port=DEFAULT_PORT):
 
         def do_OPTIONS(self):
             self.respond(204 if self.origin() else 403)
+
+        def do_GET(self):
+            if not self.origin():
+                self.respond(403, {'error': 'extension origin required'})
+            elif self.path == '/state':
+                with lock:
+                    self.respond(200, read_state(kb))
+            else:
+                self.respond(404, {'error': 'unknown endpoint'})
+
         def do_POST(self):
             if not self.origin():
                 self.respond(403, {'error': 'extension origin required'})
@@ -44,7 +56,14 @@ def make_server(kb, port=DEFAULT_PORT):
                     raise ValueError('request must be an object')
                 with lock:
                     if self.path == '/save':
-                        result = {'result': kb.save(validate(data.get('conversation')))}
+                        conversation = validate(data.get('conversation'))
+                        saved = kb.save(conversation)
+                        key = saved.split('+')[-1]
+                        platform_counts = counts[conversation.platform]
+                        platform_counts[key] = platform_counts.get(key, 0) + 1
+                        result = {'result': saved}
+                    elif self.path == '/finish':
+                        result = finish(kb, data, counts)
                     elif self.path == '/needs':
                         result = needs(kb, data)
                     else:
@@ -73,3 +92,73 @@ def needs(kb, data):
         if not old or updated > old[0].updated or item['archived'] != old[0].archived or item.get('project') != old[0].project:
             needed.append(item['chat_id'])
     return {'needed': needed}
+
+
+def empty_state():
+    return {'last_good_sync': None, 'watermark': None, 'last_counts': {},
+            'degraded_reason': None, 'degraded_since': None}
+
+
+def read_state(kb):
+    try:
+        data = json.loads((kb.folder / '.sync' / 'state.json').read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            raise ValueError('invalid state')
+        result = {}
+        for platform in PLATFORMS:
+            state = data.get(platform, {})
+            if not isinstance(state, dict):
+                raise ValueError('invalid state')
+            result[platform] = empty_state() | state
+            if any(result[platform][k] is not None and not isinstance(result[platform][k], str)
+                   for k in ('last_good_sync', 'watermark', 'degraded_reason', 'degraded_since')):
+                raise ValueError('invalid state')
+            if not isinstance(result[platform]['last_counts'], dict):
+                raise ValueError('invalid state')
+        return result
+    except (OSError, ValueError, UnicodeError):
+        return {p: empty_state() for p in PLATFORMS}
+
+
+def finish(kb, data, counts):
+    platform, outcome = data.get('platform'), data.get('outcome')
+    if platform not in PLATFORMS or outcome not in ('ok', 'degraded', 'interrupted', 'logged_out'):
+        raise ValueError('invalid platform or outcome')
+    reason, watermark, full_list = data.get('reason'), data.get('watermark'), data.get('full_list')
+    if reason is not None and not isinstance(reason, str):
+        raise ValueError('invalid reason')
+    if outcome == 'degraded' and not reason:
+        raise ValueError('degraded requires a reason')
+    if watermark is not None:
+        watermark = _utc(watermark)
+    if full_list is not None and (not isinstance(full_list, list) or any(
+            not isinstance(i, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', i) for i in full_list)):
+        raise ValueError('invalid full_list')
+    state = read_state(kb)
+    current = state[platform]
+    now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    if full_list is not None:
+        present = set(full_list)
+        for c in kb.conversations():
+            if c.platform != platform:
+                continue
+            path = kb._find(platform, c.chat_id)
+            front = path.read_text(encoding='utf-8').split('\n---\n', 1)[0]
+            gone = '\nstatus: no longer on the Platform' in front
+            if c.chat_id in present and gone:
+                kb.mark_present(platform, c.chat_id)
+            elif c.chat_id not in present and not gone:
+                kb.mark_gone(platform, c.chat_id, now)
+    current['last_counts'] = counts[platform].copy()
+    if outcome == 'ok':
+        current['last_good_sync'] = now
+        if watermark is not None and (current['watermark'] is None or watermark > current['watermark']):
+            current['watermark'] = watermark
+        current['degraded_reason'] = current['degraded_since'] = None
+    elif outcome == 'degraded':
+        if current['degraded_since'] is None:
+            current['degraded_since'] = now
+        current['degraded_reason'] = reason
+    kb._write(kb.folder / '.sync' / 'state.json', json.dumps(state))
+    counts[platform].clear()
+    return current
