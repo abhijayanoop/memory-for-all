@@ -76,3 +76,51 @@ test('Claude organization choice is requested only when needed and saved choices
   expect(choices).toHaveLength(2);
   expect(requests).toContain('/api/organizations/one/chat_conversations');
 });
+
+test('rate limits wait for Retry-After and maintain the request gap', async () => {
+  const { vi } = await import('vitest');
+  vi.useFakeTimers();
+  try {
+    const times:number[] = [];
+    let calls = 0;
+    const run = syncPlatform('claude', {fetch:async (path:string) => {times.push(Date.now()); calls++; if (calls === 1) return new Response('',{status:429,headers:{'Retry-After':'2'}}); return new Response(JSON.stringify(path.endsWith('organizations') ? [{uuid:'org'}] : []));}, program:{finish:async()=>({})},clock:{sleep:(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms)),now:()=>Date.now()},settings:{}});
+    const result = run.catch(error => error);
+    await vi.runAllTimersAsync();
+    await result;
+    expect(times.slice(1).map((t,i)=>t-times[i])).toEqual([2000,500]);
+  } finally { vi.useRealTimers(); }
+});
+
+test('exhausting retries preserves saves and a later sync resumes without refetching', async () => {
+  const { vi } = await import('vitest');
+  const { FakeProgram } = await import('./fake-program');
+  vi.useFakeTimers();
+  try {
+    const program = new FakeProgram();
+    const list = ['one','two'].map(uuid => ({uuid,name:uuid,created_at:'2025-01-01T00:00:00Z',updated_at:'2025-01-02T00:00:00Z',is_archived:false,project_uuid:null}));
+    const times:number[] = [], fetched:Record<string,number> = {};
+    let limited = true;
+    const deps = {fetch:async (path:string) => {
+      if (path.includes('?')) {
+        const id = path.includes('/one?') ? 'one' : 'two';
+        fetched[id] = (fetched[id] || 0) + 1;
+        if (id === 'two' && limited) { times.push(Date.now()); return new Response('',{status:429}); }
+        return new Response(JSON.stringify({current_leaf_message_uuid:null,chat_messages:[]}));
+      }
+      return new Response(JSON.stringify(path.endsWith('organizations') ? [{uuid:'org'}] : list));
+    },program,clock:{sleep:(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms)),now:()=>Date.now()},settings:{}};
+    const first = syncPlatform('claude',deps).catch(error => error);
+    await vi.runAllTimersAsync();
+    expect(await first).toBeInstanceOf(Error);
+    expect(times.slice(1).map((t,i)=>t-times[i])).toEqual([30000,30000,30000]);
+    expect(program.finishes).toEqual([{platform:'claude',outcome:'interrupted'}]);
+    expect([...program.saved.keys()]).toEqual(['one']);
+    limited = false;
+    const second = syncPlatform('claude',deps);
+    await vi.runAllTimersAsync();
+    await second;
+    expect(fetched).toEqual({one:1,two:5});
+    expect([...program.saved.keys()]).toEqual(['one','two']);
+    expect(program.finishes[1].outcome).toBe('ok');
+  } finally { vi.useRealTimers(); }
+});

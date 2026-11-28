@@ -1,18 +1,30 @@
 import { claudeReader } from './claude';
+const REQUEST_GAP_MS = 500, DEFAULT_RETRY_MS = 30_000, MAX_RATE_LIMIT_RETRIES = 3;
 export async function syncPlatform(platform: string, deps: any) {
   if (platform !== 'claude') throw new Error('Unsupported platform');
   const reader = claudeReader();
   const {fetch, program, clock, settings} = deps;
   let last = -Infinity;
   class LoggedOut extends Error {}
+  class Interrupted extends Error {}
   const get = async (path: string) => {
-    await clock.sleep(Math.max(0, 500 - (clock.now() - last)));
-    last = clock.now();
-    let response = await fetch(path);
-    if (response.status >= 500) {
-      await clock.sleep(500);
+    let response: Response;
+    let retries = 0, serverRetries = 0;
+    while (true) {
+      await clock.sleep(Math.max(0, REQUEST_GAP_MS - (clock.now() - last)));
       last = clock.now();
       response = await fetch(path);
+      if (response.status === 429) {
+        if (retries++ >= MAX_RATE_LIMIT_RETRIES) throw new Interrupted('rate limit retries exhausted');
+        const header = response.headers.get('Retry-After');
+        const seconds = header === null ? NaN : Number(header);
+        const date = header === null ? NaN : Date.parse(header);
+        const delay = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : Number.isFinite(date) ? Math.max(0, date - clock.now()) : DEFAULT_RETRY_MS;
+        await clock.sleep(delay);
+        continue;
+      }
+      if (response.status >= 500 && serverRetries++ === 0) continue;
+      break;
     }
     if (response.status === 401 || response.status === 403 || response.redirected && response.url.includes('/login') || response.ok && response.headers.get('content-type')?.includes('text/html')) throw new LoggedOut('please log in to claude.ai');
     if (!response.ok) throw new Error(`request ${path.split('?')[0]}: HTTP ${response.status}`);
@@ -39,7 +51,7 @@ export async function syncPlatform(platform: string, deps: any) {
     if (watermark) finish.watermark = watermark;
     return await program.finish(finish);
   } catch (error) {
-    await program.finish(error instanceof LoggedOut ? {platform, outcome:'logged_out'} : {platform, outcome:'degraded', reason:error instanceof Error ? error.message : String(error)});
+    await program.finish(error instanceof Interrupted ? {platform, outcome:'interrupted'} : error instanceof LoggedOut ? {platform, outcome:'logged_out'} : {platform, outcome:'degraded', reason:error instanceof Error ? error.message : String(error)});
     throw error;
   }
 }
