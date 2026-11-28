@@ -16,6 +16,6 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
       chrome.storage.local.set({chooseClaudeOrganization:true});
     });
   }, progress:(done:number,total:number)=>chrome.storage.local.set({progress:`${platform}: ${done} of ${total} chats`})}})
-    .then(()=>chrome.storage.local.set({progress:`${platform} sync complete`}), error=>chrome.storage.local.set({progress:`${platform} sync failed: ${error.message}`}));
-  reply({started:true});
+    .then(async () => { await chrome.storage.local.set({progress:`${platform} sync complete`}); reply({completed:true}); }, async error => { await chrome.storage.local.set({progress:`${platform} sync failed: ${error.message}`}); reply({error:error.message}); });
+  return true;
 });
