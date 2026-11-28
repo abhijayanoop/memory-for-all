@@ -1,0 +1,6 @@
+[
+  {"path":"/needs","request":{"platform":"claude","items":[{"chat_id":"fixture-chat","updated":"2025-01-02T00:00:00Z","archived":false,"project":null}]},"status":200,"response":{"needed":["fixture-chat"]}},
+  {"path":"/save","request":{"conversation":{"platform":"claude","chat_id":"fixture-chat","title":"Example","created":"2025-01-01T00:00:00Z","updated":"2025-01-02T00:00:00Z","messages":[]}},"status":200,"response":{"result":"created"}},
+  {"path":"/needs","request":{"platform":"claude","items":[{"chat_id":"fixture-chat","updated":"2025-01-02T00:00:00Z","archived":false,"project":null}]},"status":200,"response":{"needed":[]}},
+  {"path":"/save","request":{"conversation":{"platform":"claude","chat_id":"fixture-chat","title":"Example","created":"2025-01-01T00:00:00Z","updated":"2025-01-02T00:00:00Z","messages":[]}},"status":200,"response":{"result":"unchanged"}}
+]

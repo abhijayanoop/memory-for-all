@@ -70,6 +70,8 @@ def main(argv=None, embedder=None, embedders=EMBEDDERS, writer=None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("import").add_argument("folder")
     sub.add_parser("reindex")
+    serve_p = sub.add_parser("serve")
+    serve_p.add_argument("--port", type=int)
     sub.add_parser("status")
     sub.add_parser("pack").add_argument("request")
     search_p = sub.add_parser("search")
@@ -130,6 +132,20 @@ def main(argv=None, embedder=None, embedders=EMBEDDERS, writer=None) -> int:
         return 2
     Path(kb_path).mkdir(parents=True, exist_ok=True)
     kb = KnowledgeBase(kb_path, embedder or embedders[SEARCH_EMBEDDER[s["search_mode"]]](), embedders)
+    if a.cmd == "serve":
+        from .sync import DEFAULT_PORT, make_server
+        port = a.port if a.port is not None else s.get("serve_port", DEFAULT_PORT)
+        if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+            print("serve port must be between 1 and 65535", file=sys.stderr)
+            return 2
+        server = make_server(kb, port)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()
+        return 0
     if a.cmd == "quality":
         from .quality import add, load_test_set, run, score, write_review, read_review, floor_text
         from .pack import HostedWriter, LocalWriter, WritingModelError, NOT_FOUND_FLOOR
@@ -234,8 +250,8 @@ def main(argv=None, embedder=None, embedders=EMBEDDERS, writer=None) -> int:
             print("No matches." if kb.chunks() else "The index is empty or missing. Run: memoryforall reindex")
         for h in hits:
             c = h.chunk
-            print(f"{h.rank}. {c.title} · {c.platform} · {c.date[:10]} · {c.id}" + (" · notes" if c.kind == "notes" else "")
-                  + f" · score {h.score:.3f}")
+            print(f"{h.rank}. {c.title} Â· {c.platform} Â· {c.date[:10]} Â· {c.id}" + (" Â· notes" if c.kind == "notes" else "")
+                  + f" Â· score {h.score:.3f}")
             print("   " + c.text[:200].replace("\n", " "))
     else:
         by = Counter(c.platform for c in kb.conversations())
