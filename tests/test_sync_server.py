@@ -110,7 +110,12 @@ def test_finish_and_state(server, tmp_path, capsys, fake, monkeypatch):
     monkeypatch.setenv('MEMORYFORALL_CONFIG_DIR', str(tmp_path / 'config'))
     assert cli.main(['status', '--kb', str(tmp_path)], embedder=fake) == 0
     assert 'sync degraded since' in capsys.readouterr().out
+    status, _, state = finish(outcome='logged_out')
+    assert status == 200 and state['logged_out'] and state['degraded_reason'] is None
+    assert cli.main(['status', '--kb', str(tmp_path)], embedder=fake) == 0
+    assert 'please log in to claude.ai' in capsys.readouterr().out
     status, _, state = finish(outcome='ok', full_list=['one'])
+    assert not state['logged_out']
     assert status == 200 and state['degraded_reason'] is None
     assert 'status: on platform' in path.read_text(encoding='utf-8')
     assert 'my notes' in path.read_text(encoding='utf-8')

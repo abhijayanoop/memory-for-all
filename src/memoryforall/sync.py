@@ -123,7 +123,7 @@ def needs(kb, data):
 
 def empty_state():
     return {'last_good_sync': None, 'watermark': None, 'last_counts': {},
-            'degraded_reason': None, 'degraded_since': None}
+            'degraded_reason': None, 'degraded_since': None, 'logged_out': False}
 
 
 def read_state(kb):
@@ -139,6 +139,8 @@ def read_state(kb):
             result[platform] = empty_state() | state
             if any(result[platform][k] is not None and not isinstance(result[platform][k], str)
                    for k in ('last_good_sync', 'watermark', 'degraded_reason', 'degraded_since')):
+                raise ValueError('invalid state')
+            if not isinstance(result[platform]['logged_out'], bool):
                 raise ValueError('invalid state')
             if not isinstance(result[platform]['last_counts'], dict):
                 raise ValueError('invalid state')
@@ -177,10 +179,14 @@ def finish(kb, data, counts):
             elif c.chat_id not in present and not gone:
                 kb.mark_gone(platform, c.chat_id, now)
     current['last_counts'] = counts[platform].copy()
+    if outcome in ('ok', 'degraded', 'logged_out'):
+        current['logged_out'] = outcome == 'logged_out'
     if outcome == 'ok':
         current['last_good_sync'] = now
         if watermark is not None and (current['watermark'] is None or watermark > current['watermark']):
             current['watermark'] = watermark
+        current['degraded_reason'] = current['degraded_since'] = None
+    elif outcome == 'logged_out':
         current['degraded_reason'] = current['degraded_since'] = None
     elif outcome == 'degraded':
         if current['degraded_since'] is None:

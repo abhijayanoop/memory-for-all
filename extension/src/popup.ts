@@ -1,5 +1,13 @@
 const progress = document.querySelector('#progress')!;
-const show = async () => {const state = await chrome.storage.local.get('progress'); progress.textContent = state.progress || '';};
+const banner = document.querySelector('#banner')!;
+const show = async () => {
+  const stored = await chrome.storage.local.get('progress');
+  progress.textContent = stored.progress || '';
+  try {
+    const {body} = await chrome.runtime.sendMessage({kind:'state'});
+    banner.textContent = Object.entries(body).map(([platform, value]:[string, any]) => value.logged_out ? `please log in to ${platform === 'claude' ? 'claude.ai' : platform}` : value.degraded_reason ? `${platform} sync degraded since ${value.degraded_since}: ${value.degraded_reason}` : '').filter(Boolean).join('\n');
+  } catch { banner.textContent = ''; }
+};
 chrome.storage.onChanged.addListener(show);
 show();
 document.querySelector('#sync')!.addEventListener('click', async () => {

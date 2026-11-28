@@ -41,3 +41,18 @@ test('sync accepts a sanitized recorded Claude chat response', async () => {
   await syncPlatform('claude',{fetch:async (path:string)=>new Response(JSON.stringify(path.endsWith('organizations') ? [{uuid:'org'}] : path.includes('?') ? chat : [chat])),program,clock:{sleep:async()=>{},now:()=>0},settings:{}});
   expect(program.saved.get('chat-recorded').messages.length).toBeGreaterThan(0);
 });
+
+test('login responses finish as logged out', async () => {
+  const finishes:any[] = [];
+  await expect(syncPlatform('claude', {fetch:async()=>new Response('',{status:401}),program:{finish:async (body:any)=>finishes.push(body)},clock:{sleep:async()=>{},now:()=>0},settings:{}})).rejects.toThrow('please log in to claude.ai');
+  expect(finishes).toEqual([{platform:'claude',outcome:'logged_out'}]);
+});
+
+test('a malformed later chat preserves earlier saves and ignores extra fields', async () => {
+  const saved:any[] = [], finishes:any[] = [];
+  const list = ['one','two'].map(uuid=>({uuid,name:uuid,created_at:'2025-01-01T00:00:00Z',updated_at:'2025-01-02T00:00:00Z',is_archived:false,project_uuid:null,extra:true}));
+  const program = {needs:async ({items}:any)=>({needed:items.map((i:any)=>i.chat_id)}),save:async ({conversation}:any)=>saved.push(conversation),finish:async (body:any)=>finishes.push(body)};
+  await expect(syncPlatform('claude',{fetch:async (path:string)=>new Response(JSON.stringify(path.endsWith('organizations') ? [{uuid:'org',extra:true}] : path.includes('/one?') ? {current_leaf_message_uuid:null,chat_messages:[],extra:true} : path.includes('/two?') ? {chat_messages:[]} : list)),program,clock:{sleep:async()=>{},now:()=>0},settings:{}})).rejects.toThrow('chat: missing current_leaf_message_uuid');
+  expect(saved.map(c=>c.chat_id)).toEqual(['one']);
+  expect(finishes).toEqual([{platform:'claude',outcome:'degraded',reason:'chat: missing current_leaf_message_uuid'}]);
+});

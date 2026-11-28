@@ -4,12 +4,19 @@ export async function syncPlatform(platform: string, deps: any) {
   const reader = claudeReader();
   const {fetch, program, clock, settings} = deps;
   let last = -Infinity;
+  class LoggedOut extends Error {}
   const get = async (path: string) => {
     await clock.sleep(Math.max(0, 500 - (clock.now() - last)));
     last = clock.now();
-    const response = await fetch(path);
-    if (!response.ok) throw new Error(`Claude request failed: ${response.status}`);
-    return response.json();
+    let response = await fetch(path);
+    if (response.status >= 500) {
+      await clock.sleep(500);
+      last = clock.now();
+      response = await fetch(path);
+    }
+    if (response.status === 401 || response.status === 403 || response.redirected && response.url.includes('/login') || response.ok && response.headers.get('content-type')?.includes('text/html')) throw new LoggedOut('please log in to claude.ai');
+    if (!response.ok) throw new Error(`request ${path.split('?')[0]}: HTTP ${response.status}`);
+    try { return await response.json(); } catch { throw new Error(`request ${path.split('?')[0]}: invalid JSON`); }
   };
   try {
     const list = await reader.list(get);
@@ -32,7 +39,7 @@ export async function syncPlatform(platform: string, deps: any) {
     if (watermark) finish.watermark = watermark;
     return await program.finish(finish);
   } catch (error) {
-    await program.finish({platform, outcome:'degraded', reason:error instanceof Error ? error.message : String(error)});
+    await program.finish(error instanceof LoggedOut ? {platform, outcome:'logged_out'} : {platform, outcome:'degraded', reason:error instanceof Error ? error.message : String(error)});
     throw error;
   }
 }
