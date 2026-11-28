@@ -19,10 +19,9 @@ export function chatgptReader(watermark:string | null, full:boolean): Reader & {
         for (const c of page.items) {
           check(c, required.list, 'list');
           const updated = date(c.update_time);
-          if (!full && watermark && updated <= watermark) { this.fullList = false; break; }
           items.push({chat_id:c.id,title:c.title,created:date(c.create_time),updated,archived:c.is_archived,project:c.gizmo_id});
         }
-        if (!this.fullList || page.items.length < 100) break;
+        if (page.items.length < 100) break;
       }
       const names = new Map<string, string>();
       for (const item of items) {
@@ -48,7 +47,15 @@ export function chatgptReader(watermark:string | null, full:boolean): Reader & {
         if (seen.has(id) || !chat.mapping?.[id]) throw new Error('chat: invalid message tree');
         seen.add(id); const node = chat.mapping[id]; chain.push(node.message); id = node.parent;
       }
-      const messages = chain.reverse().filter(m => m && (m.author?.role === 'user' || m.author?.role === 'assistant') && !m.metadata?.is_visually_hidden_from_conversation && ['text','multimodal_text'].includes(m.content?.content_type)).map(m => ({
+      const messages = chain.reverse().filter(m => {
+        if (m == null) return false;
+        if (!m.author || typeof m.author.role !== 'string') throw new Error('message: missing author');
+        if ((m.author.role !== 'user' && m.author.role !== 'assistant') || m.metadata?.is_visually_hidden_from_conversation) return false;
+        if (!m.content || typeof m.content.content_type !== 'string') throw new Error('message: missing content');
+        if (!['text','multimodal_text'].includes(m.content.content_type)) return false;
+        if (!Array.isArray(m.content.parts)) throw new Error('message: invalid parts');
+        return true;
+      }).map(m => ({
         sender:m.author.role, time:date(m.create_time), text:(m.content.parts || []).filter((p:any) => typeof p === 'string').map(plain).join('\n'),
         attachments:(m.metadata?.attachments || []).map((a:any) => a.name).filter((n:any) => typeof n === 'string')
       }));

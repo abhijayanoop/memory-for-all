@@ -173,6 +173,9 @@ def finish(kb, data, counts):
     unresolved_projects = data.get('unresolved_projects', 0)
     if type(unresolved_projects) is not int or unresolved_projects < 0:
         raise ValueError('invalid unresolved_projects')
+    unchanged = data.get('unchanged', 0)
+    if type(unchanged) is not int or unchanged < 0:
+        raise ValueError('invalid unchanged')
     state = read_state(kb)
     current = state[platform]
     now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -189,6 +192,8 @@ def finish(kb, data, counts):
             elif c.chat_id not in present and not gone:
                 kb.mark_gone(platform, c.chat_id, now)
     current['last_counts'] = counts[platform].copy()
+    if unchanged:
+        current['last_counts']['unchanged'] = current['last_counts'].get('unchanged', 0) + unchanged
     if unresolved_projects:
         current['last_counts']['unresolved_projects'] = unresolved_projects
     if outcome in ('ok', 'degraded', 'logged_out'):

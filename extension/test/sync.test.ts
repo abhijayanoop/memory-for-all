@@ -74,6 +74,7 @@ test('a second sync skips unchanged conversations', async () => {
   await syncPlatform('claude',deps);
   expect(fetched).toBe(2);
   expect(program.finishes[1].full_list).toEqual(['one','two']);
+  expect(program.finishes[1].unchanged).toBe(2);
 });
 
 test('sync accepts a sanitized recorded Claude chat response', async () => {
@@ -94,20 +95,36 @@ test('ChatGPT first sync saves the active visible branch and sends the full list
   expect(program.finishes[0].full_list).toEqual(['one']);
 });
 
-test('ChatGPT incremental sync stops at the watermark, while full sync reads all', async () => {
+test('ChatGPT incremental sync scans older metadata, while full sync reads all', async () => {
   const { FakeProgram } = await import('./fake-program');
   const program = new FakeProgram();
   const items = Array.from({length:101}, (_,i) => ({id:`chat-${i}`,title:'Chat',create_time:1735689600,update_time:1736000000-i,is_archived:false,gizmo_id:null}));
   let pages = 0;
   const deps = {fetch:async (path:string, init:any) => {if (path === '/api/auth/session') return new Response(JSON.stringify({accessToken:'secret'})); expect(init.headers.Authorization).toBe('Bearer secret'); if (path.startsWith('/backend-api/conversations?')) {pages++; const offset = Number(new URLSearchParams(path.split('?')[1]).get('offset')); return new Response(JSON.stringify({items:items.slice(offset,offset+100)}));} return new Response(JSON.stringify({current_node:null,mapping:{}}));},program:Object.assign(program,{state:async()=>({chatgpt:{watermark:new Date((1736000000-2)*1000).toISOString()}})}),clock:{sleep:async()=>{},now:()=>0},settings:{full:false}};
   await syncPlatform('chatgpt',deps);
-  expect(pages).toBe(1);
-  expect(program.saved.size).toBe(2);
-  expect(program.finishes[0]).not.toHaveProperty('full_list');
+  expect(pages).toBe(2);
+  expect(program.saved.size).toBe(101);
+  expect(program.finishes[0].full_list).toHaveLength(101);
   deps.settings.full = true;
   await syncPlatform('chatgpt',deps);
-  expect(pages).toBe(3);
+  expect(pages).toBe(4);
   expect(program.finishes[1].full_list).toHaveLength(101);
+});
+
+test('malformed visible ChatGPT messages are rejected, while non-text messages are ignored', async () => {
+  const { chatgptReader } = await import('../src/chatgpt');
+  const reader = chatgptReader(null, false);
+  const chat = (message:any) => ({current_node:'a',mapping:{a:{parent:null,message}}});
+  for (const message of [{content:{content_type:'text',parts:['x']}}, {author:{role:'user'}}, {author:{role:'assistant'},content:{content_type:'text'}}, {author:{role:'user'},content:{content_type:'text',parts:'x'}}]) {
+    expect(() => reader.convert({}, chat(message))).toThrow();
+  }
+  expect(reader.convert({}, chat({author:{role:'system'},content:{content_type:'text',parts:['x']}})).messages).toEqual([]);
+  expect(reader.convert({}, chat({author:{role:'assistant'},content:{content_type:'image'}})).messages).toEqual([]);
+});
+
+test('Claude rejects malformed content rather than saving an empty message', async () => {
+  const { claudeReader } = await import('../src/claude');
+  expect(() => claudeReader().convert({}, {current_leaf_message_uuid:'a',chat_messages:[{uuid:'a',parent_message_uuid:null,sender:'human',content:'bad'}]})).toThrow('invalid content');
 });
 
 test('login responses finish as logged out', async () => {

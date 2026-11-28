@@ -53,7 +53,8 @@ export function claudeReader(): Reader {
       }
       const messages = chain.reverse().filter(m => m.sender === 'human' || m.sender === 'assistant').map(m => {
         if (!('content' in m) && !('text' in m)) throw new Error('message: missing content or text');
-        const text = 'content' in m ? (Array.isArray(m.content) ? m.content.filter((b:any) => b.type === 'text').map((b:any) => b.text).join('\n') : '') : m.text;
+        if ('content' in m && !Array.isArray(m.content)) throw new Error('message: invalid content');
+        const text = 'content' in m ? m.content.filter((b:any) => b.type === 'text').map((b:any) => b.text).join('\n') : m.text;
         const attachments = [...(m.attachments || []), ...(m.files || [])].map((a:any) => a.file_name || a.name).filter((n:any) => typeof n === 'string');
         return {sender:m.sender === 'human' ? 'user' : 'assistant', time:m.created_at || null, text, attachments};
       });

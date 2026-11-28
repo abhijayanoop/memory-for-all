@@ -134,4 +134,5 @@ def test_changed_marks_resave_and_keep_notes(tmp_path):
     c.updated = '2026-10-01T00:00:00Z'
     c.archived = False
     assert kb.save(c) == 'updated'
+    c.updated = '2026-10-03T00:00:00Z'
     assert parse(p.read_text(encoding='utf-8')) == (c, 'mine\n')

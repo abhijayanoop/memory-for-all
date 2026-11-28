@@ -67,6 +67,7 @@ export async function syncPlatform(platform: string, deps: any) {
     }
     const watermark = list.map((item:any) => item.updated).sort().at(-1);
     const finish:any = {platform, outcome:'ok'};
+    if (list.length > needed.size) finish.unchanged = list.length - needed.size;
     if (platform === 'claude' || reader.fullList) finish.full_list = items.map((item:any) => item.chat_id);
     if (watermark) finish.watermark = watermark;
     if (reader.unresolvedProjects) finish.unresolved_projects = reader.unresolvedProjects;

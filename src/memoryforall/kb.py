@@ -203,6 +203,9 @@ class KnowledgeBase:
             if (old and old[0].updated >= c.updated and old[0].archived == c.archived
                     and old[0].project == c.project):
                 return "unchanged"
+            if old and old[0].updated >= c.updated:
+                old[0].archived, old[0].project = c.archived, c.project
+                c = old[0]
             notes = old[1] if old else ""
         dest = self.folder / c.platform / c.created[:7] / f"{c.created[:10]}-{slug(c.title)}-{c.chat_id}.md"
         self._write(dest, render(c, notes))

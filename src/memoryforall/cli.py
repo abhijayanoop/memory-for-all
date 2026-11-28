@@ -250,8 +250,8 @@ def main(argv=None, embedder=None, embedders=EMBEDDERS, writer=None) -> int:
             print("No matches." if kb.chunks() else "The index is empty or missing. Run: memoryforall reindex")
         for h in hits:
             c = h.chunk
-            print(f"{h.rank}. {c.title} Â· {c.platform} Â· {c.date[:10]} Â· {c.id}" + (" Â· notes" if c.kind == "notes" else "")
-                  + f" Â· score {h.score:.3f}")
+            print(f"{h.rank}. {c.title} · {c.platform} · {c.date[:10]} · {c.id}" + (" · notes" if c.kind == "notes" else "")
+                  + f" · score {h.score:.3f}")
             print("   " + c.text[:200].replace("\n", " "))
     else:
         from .sync import read_state

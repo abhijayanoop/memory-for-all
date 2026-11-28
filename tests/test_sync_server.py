@@ -72,6 +72,24 @@ def test_origin_and_preflight(server):
     assert 'POST' in headers['Access-Control-Allow-Methods']
 
 
+def test_older_snapshot_keeps_newer_content_when_marks_change(server, tmp_path):
+    chat = {'platform': 'chatgpt', 'chat_id': 'one', 'title': 'New', 'created': '2025-01-01T00:00:00Z',
+            'updated': '2025-01-03T00:00:00Z', 'messages': [{'sender': 'user', 'text': 'new text'}]}
+    request(server, '/save', {'conversation': chat})
+    old = chat | {'title': 'Old', 'updated': '2025-01-02T00:00:00Z', 'archived': True,
+                  'messages': [{'sender': 'user', 'text': 'old text'}]}
+    assert request(server, '/save', {'conversation': old})[2]['result'] == 'updated'
+    from memoryforall.kb import parse
+    saved = parse(next((tmp_path / 'chatgpt').rglob('*.md')).read_text(encoding='utf-8'))[0]
+    assert saved.title == 'New' and saved.updated == chat['updated'] and saved.messages[0].text == 'new text' and saved.archived
+
+
+def test_finish_counts_skipped_unchanged(server):
+    state = request(server, '/finish', {'platform': 'chatgpt', 'outcome': 'ok', 'unchanged': 3})[2]
+    assert state['last_counts']['unchanged'] == 3
+    assert request(server, '/finish', {'platform': 'chatgpt', 'outcome': 'ok', 'unchanged': -1})[0] == 400
+
+
 def test_export_preserves_newer_chat_and_claude_project(server, tmp_path):
     chat = {'platform': 'claude', 'chat_id': 'one', 'title': 'First', 'created': '2025-01-01T00:00:00Z',
             'updated': '2025-01-02T00:00:00Z', 'messages': [], 'project': 'Work', 'archived': True}
