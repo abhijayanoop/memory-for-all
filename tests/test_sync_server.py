@@ -89,3 +89,32 @@ def test_serve_cli_port(tmp_path, fake, monkeypatch):
     assert cli.main(['serve', '--kb', str(tmp_path)], embedder=fake) == 0
     assert cli.main(['serve', '--kb', str(tmp_path), '--port', '9876'], embedder=fake) == 0
     assert ports == [8766, 9876]
+
+
+def test_finish_and_state(server, tmp_path, capsys, fake, monkeypatch):
+    from memoryforall import cli
+    conversation = {'platform': 'claude', 'chat_id': 'one', 'title': 'First',
+                    'created': '2025-01-01T00:00:00Z', 'updated': '2025-01-02T00:00:00Z', 'messages': []}
+    assert request(server, '/save', {'conversation': conversation})[0] == 200
+    path = next((tmp_path / 'claude').rglob('*.md'))
+    path.write_text(path.read_text(encoding='utf-8') + 'my notes', encoding='utf-8')
+    def finish(**kwargs):
+        return request(server, '/finish', {'platform': 'claude'} | kwargs)
+    status, _, state = finish(outcome='ok', watermark='2025-01-02T00:00:00Z', full_list=[])
+    assert status == 200 and state['watermark'] == '2025-01-02T00:00:00Z'
+    assert state['last_counts']['created'] == 1
+    assert 'no longer on the Platform' in path.read_text(encoding='utf-8')
+    status, _, state = finish(outcome='degraded', reason='missing field', watermark='2025-02-01T00:00:00Z')
+    assert status == 200 and state['watermark'] == '2025-01-02T00:00:00Z'
+    assert state['degraded_reason'] == 'missing field' and state['degraded_since']
+    monkeypatch.setenv('MEMORYFORALL_CONFIG_DIR', str(tmp_path / 'config'))
+    assert cli.main(['status', '--kb', str(tmp_path)], embedder=fake) == 0
+    assert 'sync degraded since' in capsys.readouterr().out
+    status, _, state = finish(outcome='ok', full_list=['one'])
+    assert status == 200 and state['degraded_reason'] is None
+    assert 'status: on platform' in path.read_text(encoding='utf-8')
+    assert 'my notes' in path.read_text(encoding='utf-8')
+    assert request(server, '/state', method='GET')[2]['claude'] == state
+    (tmp_path / '.sync' / 'state.json').write_text('broken', encoding='utf-8')
+    assert request(server, '/state', method='GET')[2]['claude']['watermark'] is None
+    assert finish(outcome='interrupted')[0] == 200

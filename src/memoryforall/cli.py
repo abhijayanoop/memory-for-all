@@ -254,10 +254,18 @@ def main(argv=None, embedder=None, embedders=EMBEDDERS, writer=None) -> int:
                   + f" Â· score {h.score:.3f}")
             print("   " + c.text[:200].replace("\n", " "))
     else:
+        from .sync import read_state
+        sync_state = read_state(kb)
         by = Counter(c.platform for c in kb.conversations())
         for pl in ("chatgpt", "claude"):
             print(f"{pl}: {by[pl]}")
         print(f"chunks: {len(kb.chunks())}")
+        for pl in ("chatgpt", "claude"):
+            state = sync_state[pl]
+            if state['degraded_reason']:
+                print(f"{pl} sync degraded since {state['degraded_since']}: {state['degraded_reason']}")
+            else:
+                print(f"{pl} last good Sync: {state['last_good_sync'] or 'never'}")
         print(f"last refreshed: {kb.last_refreshed() or 'never'}")
         print(modes_text(s))
         print(f"index model: {live or 'none'}" + (f" (re-embed pending to {kb.embedder.name})" if pending else ""))
