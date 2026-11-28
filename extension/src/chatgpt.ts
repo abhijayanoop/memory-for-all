@@ -1,0 +1,44 @@
+import type { Reader } from './claude';
+const required = {list:['id','title','create_time','update_time','is_archived','gizmo_id'], chat:['mapping','current_node']};
+function check(value:any, fields:string[], step:string) {
+  if (!value || typeof value !== 'object') throw new Error(`${step}: expected object`);
+  for (const field of fields) if (!(field in value)) throw new Error(`${step}: missing ${field}`);
+}
+const date = (value:any) => value == null ? null : new Date(value * 1000).toISOString();
+function plain(text:string) {
+  return text.replace(/<Entity\b[^>]*\bvalue="([^"]*)"[^>]*\/>/gi, '$1').replace(/<[^>]+>/g, '');
+}
+export function chatgptReader(watermark:string | null, full:boolean): Reader & {fullList:boolean} {
+  return {
+    required, fullList:true,
+    async list(get) {
+      const items:any[] = [];
+      for (let offset = 0;; offset += 100) {
+        const page = await get(`/backend-api/conversations?offset=${offset}&limit=100&order=updated`);
+        if (!Array.isArray(page?.items)) throw new Error('list: missing items');
+        for (const c of page.items) {
+          check(c, required.list, 'list');
+          const updated = date(c.update_time);
+          if (!full && watermark && updated <= watermark) { this.fullList = false; return items; }
+          items.push({chat_id:c.id,title:c.title,created:date(c.create_time),updated,archived:c.is_archived,project:c.gizmo_id});
+        }
+        if (page.items.length < 100) return items;
+      }
+    },
+    fetch(get, item) { return get(`/backend-api/conversation/${encodeURIComponent(item.chat_id)}`); },
+    convert(item, chat) {
+      check(chat, required.chat, 'chat');
+      const chain:any[] = [], seen = new Set<string>();
+      let id = chat.current_node;
+      while (id) {
+        if (seen.has(id) || !chat.mapping?.[id]) throw new Error('chat: invalid message tree');
+        seen.add(id); const node = chat.mapping[id]; chain.push(node.message); id = node.parent;
+      }
+      const messages = chain.reverse().filter(m => m && (m.author?.role === 'user' || m.author?.role === 'assistant') && !m.metadata?.is_visually_hidden_from_conversation && ['text','multimodal_text'].includes(m.content?.content_type)).map(m => ({
+        sender:m.author.role, time:date(m.create_time), text:(m.content.parts || []).filter((p:any) => typeof p === 'string').map(plain).join('\n'),
+        attachments:(m.metadata?.attachments || []).map((a:any) => a.name).filter((n:any) => typeof n === 'string')
+      }));
+      return {platform:'chatgpt',...item,messages};
+    }
+  };
+}

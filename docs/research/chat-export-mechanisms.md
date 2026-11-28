@@ -95,3 +95,7 @@ Layered design:
 - `/api/organizations` returned 2 orgs. The Reader must pick the right one, not blindly `[0]`.
 - Single chat has `chat_messages[]` with both `text` and `content`, plus `parent_message_uuid`, `index`, `attachments`, `files`.
 - ChatGPT probe [V]: base path `/backend-api` works with the session token. List items have `update_time`, `create_time`, `is_archived`, `gizmo_id`, `snippet`. `order=updated` accepted and equals the default order (newest updated first). Single chat returns `mapping` + `current_node`. The test account had only 6 chats, so large-history speed and rate limits are untested.
+
+### ChatGPT reader verification (2026-11-28)
+
+The default list's inclusion of archived chats and the complete set of rich-UI tags remain unverified: no live account responses were available for this implementation. The reader tests use synthetic snippets, not scrubbed snippets from the user's real answers. A live check is still needed before relying on archive discovery or exact rich-UI rendering.
