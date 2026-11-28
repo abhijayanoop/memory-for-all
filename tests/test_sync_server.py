@@ -118,3 +118,74 @@ def test_finish_and_state(server, tmp_path, capsys, fake, monkeypatch):
     (tmp_path / '.sync' / 'state.json').write_text('broken', encoding='utf-8')
     assert request(server, '/state', method='GET')[2]['claude']['watermark'] is None
     assert finish(outcome='interrupted')[0] == 200
+
+
+def test_finish_refreshes_search_in_background(tmp_path, fake):
+    kb = KnowledgeBase(tmp_path, fake)
+    httpd = make_server(kb, 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    started, release, done = threading.Event(), threading.Event(), threading.Event()
+    refresh = kb.refresh_index
+    def blocked_refresh():
+        started.set()
+        release.wait(5)
+        try:
+            refresh()
+        finally:
+            done.set()
+    kb.refresh_index = blocked_refresh
+    try:
+        conversation = {'platform': 'claude', 'chat_id': 'new', 'title': 'New',
+                        'created': '2025-01-01T00:00:00Z', 'updated': '2025-01-02T00:00:00Z',
+                        'messages': [{'sender': 'user', 'text': 'unique pineapple'}]}
+        assert request(httpd, '/save', {'conversation': conversation})[0] == 200
+        assert request(httpd, '/finish', {'platform': 'claude', 'outcome': 'ok'})[0] == 200
+        assert started.wait(2)
+        assert not done.is_set()
+        release.set()
+        assert done.wait(5)
+        assert any(hit.chunk.chat_id == 'new' for hit in kb.search('pineapple'))
+    finally:
+        release.set()
+        httpd.shutdown()
+        thread.join()
+        httpd.server_close()
+
+
+def test_finish_coalesces_refreshes_and_recovers_from_failure(tmp_path, fake, caplog):
+    kb = KnowledgeBase(tmp_path, fake)
+    kb.refresh_index()
+    httpd = make_server(kb, 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    started, release, second, complete = (threading.Event() for _ in range(4))
+    calls = []
+    def refresh():
+        calls.append(1)
+        if len(calls) == 1:
+            started.set()
+            release.wait(5)
+            raise RuntimeError('refresh failed')
+        second.set()
+        complete.wait(5)
+    kb.refresh_index = refresh
+    try:
+        finish = {'platform': 'claude', 'outcome': 'ok'}
+        assert request(httpd, '/finish', finish)[0] == 200
+        assert started.wait(2)
+        for _ in range(4):
+            assert request(httpd, '/finish', finish)[0] == 200
+        assert len(calls) == 1
+        release.set()
+        assert second.wait(2)
+        assert len(calls) == 2
+        assert 'Background index refresh failed' in caplog.text
+        assert kb.search('anything') == []
+        assert request(httpd, '/state', method='GET')[0] == 200
+    finally:
+        release.set()
+        complete.set()
+        httpd.shutdown()
+        thread.join()
+        httpd.server_close()
