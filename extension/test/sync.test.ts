@@ -20,3 +20,16 @@ test('a malformed list stops without marking chats gone', async () => {
   await expect(syncPlatform('claude', {fetch:async (path:string) => new Response(JSON.stringify(path.endsWith('organizations') ? [{uuid:'org'}] : [{uuid:'broken'}])), program:{needs:async()=>({needed:[]}), save:async()=>({}), finish:async (body:any)=>finishes.push(body)},clock:{sleep:async()=>{},now:()=>0},settings:{}})).rejects.toThrow('missing name');
   expect(finishes).toEqual([{platform:'claude',outcome:'degraded',reason:'list: missing name'}]);
 });
+
+test('a second sync skips unchanged conversations', async () => {
+  const { FakeProgram } = await import('./fake-program');
+  const program = new FakeProgram();
+  const list = ['one','two'].map(uuid => ({uuid,name:uuid,created_at:'2025-01-01T00:00:00Z',updated_at:'2025-01-02T00:00:00Z',is_archived:false,project_uuid:null}));
+  let fetched = 0;
+  const deps = {fetch:async (path:string) => { if (path.includes('?')) {fetched++; return new Response(JSON.stringify({current_leaf_message_uuid:null,chat_messages:[]}));} return new Response(JSON.stringify(path.endsWith('organizations') ? [{uuid:'org'}] : list));},program,clock:{sleep:async()=>{},now:()=>0},settings:{}};
+  await syncPlatform('claude',deps);
+  expect(program.saved.size).toBe(2);
+  await syncPlatform('claude',deps);
+  expect(fetched).toBe(2);
+  expect(program.finishes[1].full_list).toEqual(['one','two']);
+});
