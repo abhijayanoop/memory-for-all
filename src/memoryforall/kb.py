@@ -204,8 +204,17 @@ class KnowledgeBase:
                     and old[0].project == c.project):
                 return "unchanged"
             if old and old[0].updated >= c.updated:
-                old[0].archived, old[0].project = c.archived, c.project
-                c = old[0]
+                raw = path.read_bytes().decode('utf-8')
+                separator = re.search(r'\r?\n---\r?\n', raw)
+                front, body = raw[:separator.start()], raw[separator.end():]
+                newline = '\r\n' if '\r\n' in separator.group() else '\n'
+                lines = [line for line in front.splitlines() if not line.startswith(('archived: ', 'project: '))]
+                if c.archived:
+                    lines.append('archived: true')
+                if c.project is not None:
+                    lines.append(f'project: {json.dumps(c.project, ensure_ascii=False)}')
+                self._write(path, newline.join(lines) + separator.group() + body)
+                return 'updated'
             notes = old[1] if old else ""
         dest = self.folder / c.platform / c.created[:7] / f"{c.created[:10]}-{slug(c.title)}-{c.chat_id}.md"
         self._write(dest, render(c, notes))

@@ -136,3 +136,20 @@ def test_changed_marks_resave_and_keep_notes(tmp_path):
     assert kb.save(c) == 'updated'
     c.updated = '2026-10-03T00:00:00Z'
     assert parse(p.read_text(encoding='utf-8')) == (c, 'mine\n')
+
+
+def test_older_metadata_update_preserves_raw_body(tmp_path):
+    kb = KnowledgeBase(tmp_path)
+    c = validate(conv(messages=[{'sender': 'user', 'text': 'before\n## My notes\nafter'},
+                                {'sender': 'assistant', 'text': 'later reply'}]))
+    kb.save(c)
+    p = next(tmp_path.rglob('*.md'))
+    with p.open('ab') as f:
+        f.write(b'actual notes\n')
+    body = p.read_bytes().split(b'\n---\n', 1)[1]
+    c.updated = '2026-10-01T00:00:00Z'
+    c.archived, c.project = True, 'Project'
+    assert kb.save(c) == 'updated'
+    saved = p.read_bytes()
+    assert saved.split(b'\n---\n', 1)[1] == body
+    assert b'archived: true\n' in saved and b'project: "Project"\n' in saved
