@@ -33,3 +33,11 @@ test('a second sync skips unchanged conversations', async () => {
   expect(fetched).toBe(2);
   expect(program.finishes[1].full_list).toEqual(['one','two']);
 });
+
+test('sync accepts a sanitized recorded Claude chat response', async () => {
+  const { default: chat } = await import('./fixtures/claude-chat.json');
+  const { FakeProgram } = await import('./fake-program');
+  const program = new FakeProgram();
+  await syncPlatform('claude',{fetch:async (path:string)=>new Response(JSON.stringify(path.endsWith('organizations') ? [{uuid:'org'}] : path.includes('?') ? chat : [chat])),program,clock:{sleep:async()=>{},now:()=>0},settings:{}});
+  expect(program.saved.get('chat-recorded').messages.length).toBeGreaterThan(0);
+});
