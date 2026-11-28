@@ -72,6 +72,22 @@ def test_origin_and_preflight(server):
     assert 'POST' in headers['Access-Control-Allow-Methods']
 
 
+def test_export_preserves_newer_chat_and_claude_project(server, tmp_path):
+    chat = {'platform': 'claude', 'chat_id': 'one', 'title': 'First', 'created': '2025-01-01T00:00:00Z',
+            'updated': '2025-01-02T00:00:00Z', 'messages': [], 'project': 'Work', 'archived': True}
+    assert request(server, '/save', {'conversation': chat})[2]['result'] == 'created'
+    older = chat | {'updated': '2025-01-01T00:00:00Z', 'project': None, 'archived': False}
+    item = {key: older[key] for key in ('chat_id', 'updated', 'project', 'archived')}
+    assert request(server, '/needs', {'platform': 'claude', 'items': [item], 'export': True})[2]['needed'] == []
+    assert request(server, '/save', {'conversation': older, 'export': True})[2]['result'] == 'unchanged'
+    newer = older | {'updated': '2025-01-03T00:00:00Z'}
+    assert request(server, '/save', {'conversation': newer, 'export': True})[2]['result'] == 'updated'
+    from memoryforall.kb import parse
+    saved = parse(next((tmp_path / 'claude').rglob('*.md')).read_text(encoding='utf-8'))[0]
+    assert saved.project == 'Work'
+    assert saved.updated == '2025-01-03T00:00:00Z'
+
+
 def test_invalid_request_body(server):
     status, _, body = request(server, '/needs', [])
     assert status == 400 and 'object' in body['error']
