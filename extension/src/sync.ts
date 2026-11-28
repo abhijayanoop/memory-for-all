@@ -5,6 +5,14 @@ export async function syncPlatform(platform: string, deps: any) {
   if (platform !== 'claude' && platform !== 'chatgpt') throw new Error('Unsupported platform');
   const {fetch, program, clock, settings} = deps;
   let last = -Infinity, token:string | undefined;
+  let requestPath = '', status:number | null = null, responseBody:any = null;
+  const outline = (value:any):any => {
+    if (Array.isArray(value)) return value.length ? [outline(value[0])] : [];
+    if (value === null) return 'null';
+    if (typeof value !== 'object') return typeof value;
+    const known = new Set(['items','id','uuid','name','title','create_time','update_time','created_at','updated_at','is_archived','gizmo_id','project_uuid','mapping','current_node','current_leaf_message_uuid','chat_messages','parent','parent_message_uuid','message','sender','author','role','content','content_type','parts','text','type','metadata','attachments','files','file_name']);
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [known.has(key) ? key : '{field}', outline(child)]));
+  };
   class LoggedOut extends Error {}
   class Interrupted extends Error {}
   const get = async (path: string) => {
@@ -13,7 +21,10 @@ export async function syncPlatform(platform: string, deps: any) {
     while (true) {
       await clock.sleep(Math.max(0, REQUEST_GAP_MS - (clock.now() - last)));
       last = clock.now();
+      requestPath = path.split('?')[0].replace(/(\/organizations\/)[^/]+(?=\/)/, '$1{id}').replace(/(\/chat_conversations\/|\/conversation\/)[^/]+$/, '$1{id}');
+      responseBody = null; status = null;
       response = await fetch(path, token ? {headers:{Authorization:`Bearer ${token}`}} : undefined);
+      status = response.status;
       if (response.status === 429) {
         if (retries++ >= MAX_RATE_LIMIT_RETRIES) throw new Interrupted('rate limit retries exhausted');
         const header = response.headers.get('Retry-After');
@@ -28,7 +39,7 @@ export async function syncPlatform(platform: string, deps: any) {
     }
     if (response.status === 401 || response.status === 403 || response.redirected && response.url.includes('/login') || response.ok && response.headers.get('content-type')?.includes('text/html')) throw new LoggedOut(`please log in to ${platform === 'claude' ? 'claude.ai' : 'chatgpt.com'}`);
     if (!response.ok) throw new Error(`request ${path.split('?')[0]}: HTTP ${response.status}`);
-    try { return await response.json(); } catch { throw new Error(`request ${path.split('?')[0]}: invalid JSON`); }
+    try { responseBody = await response.json(); return responseBody; } catch { throw new Error(`request ${path.split('?')[0]}: invalid JSON`); }
   };
   try {
     let reader:any = claudeReader();
@@ -60,6 +71,12 @@ export async function syncPlatform(platform: string, deps: any) {
     if (watermark) finish.watermark = watermark;
     return await program.finish(finish);
   } catch (error) {
+    if (!(error instanceof Interrupted) && !(error instanceof LoggedOut)) {
+      const message = error instanceof Error ? error.message : '';
+      const match = /^(session|organizations|list|chat|message): missing ([a-z_]+)(?: or ([a-z_]+))?$/.exec(message);
+      const step = /^(session|organizations|list|chat|message):/.exec(message)?.[1] || 'request';
+      await settings.report?.({platform, step, path:requestPath, status, missing_fields:match ? match.slice(2).filter(Boolean) : [], response_outline:outline(responseBody), extension_version:settings.extensionVersion || 'unknown', reader_version:'1', time:new Date(clock.now()).toISOString()});
+    }
     await program.finish(error instanceof Interrupted ? {platform, outcome:'interrupted'} : error instanceof LoggedOut ? {platform, outcome:'logged_out'} : {platform, outcome:'degraded', reason:error instanceof Error ? error.message : String(error)});
     throw error;
   }

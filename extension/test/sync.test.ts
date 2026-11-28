@@ -150,3 +150,11 @@ test('exhausting retries preserves saves and a later sync resumes without refetc
     expect(program.finishes[1].outcome).toBe('ok');
   } finally { vi.useRealTimers(); }
 });
+
+test('a degraded sync exposes a sanitized report for the user to review', async () => {
+  const reports:any[] = [];
+  const list = [{uuid:'secret-chat-id',name:'Private title',created_at:'2025-01-01',updated_at:'2025-01-02',is_archived:false,project_uuid:null}];
+  await expect(syncPlatform('claude', {fetch:async (path:string) => new Response(JSON.stringify(path.endsWith('organizations') ? [{uuid:'secret-org-id'}] : path.includes('?') ? {chat_messages:[{uuid:'secret-message-id',text:'Private chat text'}]} : list)), program:{needs:async ({items}:any)=>({needed:items.map((i:any)=>i.chat_id)}),save:async()=>{},finish:async()=>{}},clock:{sleep:async()=>{},now:()=>0},settings:{report:(report:any)=>reports.push(report), extensionVersion:'1.2.3'}})).rejects.toThrow('missing current_leaf_message_uuid');
+  expect(reports[0]).toMatchObject({platform:'claude',step:'chat',status:200,missing_fields:['current_leaf_message_uuid'],path:'/api/organizations/{id}/chat_conversations/{id}',extension_version:'1.2.3'});
+  for (const secret of ['secret-chat-id','secret-org-id','secret-message-id','Private title','Private chat text']) expect(JSON.stringify(reports[0])).not.toContain(secret);
+});

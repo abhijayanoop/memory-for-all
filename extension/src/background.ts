@@ -28,6 +28,11 @@ chrome.tabs.onUpdated.addListener((_id, change, tab) => {
 });
 state().catch(() => {});
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+  if (message.kind === 'report') {
+    const key = `report_${message.platform}`;
+    (message.report ? chrome.storage.session.set({[key]:message.report}) : chrome.storage.session.remove(key)).then(() => reply({}));
+    return true;
+  }
   if (message.kind === 'start') {
     start(message.platform, false, message.full).then(body => reply({body}), error => reply({error:error.message}));
     return true;
