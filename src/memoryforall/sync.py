@@ -37,7 +37,11 @@ def make_server(kb, port=DEFAULT_PORT):
                 return
             try:
                 length = int(self.headers.get('Content-Length', '0'))
+                if not 1 <= length <= 10000000:
+                    raise ValueError('invalid content length')
                 data = json.loads(self.rfile.read(length))
+                if not isinstance(data, dict):
+                    raise ValueError('request must be an object')
                 with lock:
                     if self.path == '/save':
                         result = {'result': kb.save(validate(data.get('conversation')))}

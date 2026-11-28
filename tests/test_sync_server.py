@@ -70,3 +70,22 @@ def test_origin_and_preflight(server):
     assert status == 204
     assert headers['Access-Control-Allow-Origin'] == 'chrome-extension://abc'
     assert 'POST' in headers['Access-Control-Allow-Methods']
+
+
+def test_invalid_request_body(server):
+    status, _, body = request(server, '/needs', [])
+    assert status == 400 and 'object' in body['error']
+
+
+def test_serve_cli_port(tmp_path, fake, monkeypatch):
+    from memoryforall import cli, sync
+    monkeypatch.setenv('MEMORYFORALL_CONFIG_DIR', str(tmp_path))
+    (tmp_path / 'settings.json').write_text(json.dumps({'serve_port': 8766}))
+    ports = []
+    class Server:
+        def serve_forever(self): pass
+        def server_close(self): pass
+    monkeypatch.setattr(sync, 'make_server', lambda kb, port: ports.append(port) or Server())
+    assert cli.main(['serve', '--kb', str(tmp_path)], embedder=fake) == 0
+    assert cli.main(['serve', '--kb', str(tmp_path), '--port', '9876'], embedder=fake) == 0
+    assert ports == [8766, 9876]
