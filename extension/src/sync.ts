@@ -51,7 +51,7 @@ export async function syncPlatform(platform: string, deps: any) {
       reader = chatgptReader(state.chatgpt?.watermark ?? null, !!settings.full);
     }
     const list = await reader.list(get, settings);
-    const items = list.map((c: any) => ({chat_id:c.chat_id, updated:c.updated, archived:c.archived, project:c.project}));
+    const items = list.map((c: any) => ({chat_id:c.chat_id, updated:c.updated, archived:c.archived, project:c.project, ...(c.project_known === false ? {project_known:false} : {})}));
     const needed = new Set<string>();
     for (let i = 0; i < items.length; i += 100) {
       const result = await program.needs({platform, items:items.slice(i, i + 100)});
@@ -62,7 +62,7 @@ export async function syncPlatform(platform: string, deps: any) {
     for (const item of list) {
       if (!needed.has(item.chat_id)) continue;
       const chat = await reader.fetch(get, item);
-      await program.save({conversation:reader.convert(item, chat)});
+      await program.save({conversation:reader.convert(item, chat), ...(item.project_known === false ? {project_known:false} : {})});
       settings.progress?.(++done, needed.size);
     }
     const watermark = list.map((item:any) => item.updated).sort().at(-1);

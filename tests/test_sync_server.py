@@ -72,6 +72,22 @@ def test_origin_and_preflight(server):
     assert 'POST' in headers['Access-Control-Allow-Methods']
 
 
+def test_unknown_project_preserves_existing_mark(server, tmp_path):
+    from memoryforall.kb import parse
+    chat = {'platform': 'claude', 'chat_id': 'one', 'title': 'First', 'created': '2025-01-01T00:00:00Z',
+            'updated': '2025-01-02T00:00:00Z', 'messages': [], 'project': 'Work', 'archived': False}
+    assert request(server, '/save', {'conversation': chat})[0] == 200
+    item = {key: chat[key] for key in ('chat_id', 'updated', 'project', 'archived')} | {'project': None, 'project_known': False}
+    assert request(server, '/needs', {'platform': 'claude', 'items': [item]})[2]['needed'] == []
+    newer = chat | {'updated': '2025-01-03T00:00:00Z', 'project': None}
+    assert request(server, '/save', {'conversation': newer, 'project_known': False})[0] == 200
+    path = next((tmp_path / 'claude').rglob('*.md'))
+    saved = parse(path.read_text(encoding='utf-8'))[0]
+    assert saved.project == 'Work' and saved.updated == newer['updated']
+    assert request(server, '/save', {'conversation': newer})[0] == 200
+    assert parse(path.read_text(encoding='utf-8'))[0].project is None
+
+
 def test_older_snapshot_keeps_newer_content_when_marks_change(server, tmp_path):
     chat = {'platform': 'chatgpt', 'chat_id': 'one', 'title': 'New', 'created': '2025-01-01T00:00:00Z',
             'updated': '2025-01-03T00:00:00Z', 'messages': [{'sender': 'user', 'text': 'new text'}]}

@@ -36,8 +36,7 @@ export function claudeReader(): Reader {
       }
       return list.map((c:any) => {
         if (c.project_uuid && !names.has(c.project_uuid)) this.unresolvedProjects!++;
-        // shortcut: missing project_uuid is treated as no project; verify membership if Claude changes its API.
-        return {chat_id:c.uuid,title:c.name,created:c.created_at,updated:c.updated_at,archived:c.is_archived,project:names.get(c.project_uuid) ?? c.project_uuid ?? null};
+        return {chat_id:c.uuid,title:c.name,created:c.created_at,updated:c.updated_at,archived:c.is_archived,project:names.get(c.project_uuid) ?? c.project_uuid ?? null,project_known:'project_uuid' in c};
       });
     },
     fetch(get, item) { return get(`${base}/${encodeURIComponent(item.chat_id)}?tree=True&rendering_mode=messages`); },

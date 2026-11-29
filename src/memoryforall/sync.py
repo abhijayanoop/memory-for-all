@@ -85,9 +85,13 @@ def make_server(kb, port=DEFAULT_PORT):
                         result = read_state(kb)
                     elif self.path == '/save':
                         conversation = validate(data.get('conversation'))
-                        path = kb._find(conversation.platform, conversation.chat_id) if data.get('export') is True else None
+                        if 'project_known' in data and not isinstance(data['project_known'], bool):
+                            raise ValueError('invalid project_known')
+                        path = kb._find(conversation.platform, conversation.chat_id) if data.get('export') is True or data.get('project_known') is False else None
                         old = parse(path.read_text(encoding='utf-8'))[0] if path else None
-                        if old and conversation.updated <= old.updated:
+                        if old and data.get('project_known') is False:
+                            conversation.project = old.project
+                        if old and data.get('export') is True and conversation.updated <= old.updated:
                             saved = 'unchanged'
                         else:
                             if old and conversation.platform == 'claude':
@@ -122,10 +126,12 @@ def needs(kb, data):
             raise ValueError('invalid chat_id')
         if not isinstance(item.get('archived'), bool) or (item.get('project') is not None and not isinstance(item['project'], str)):
             raise ValueError('invalid archived or project')
+        if 'project_known' in item and not isinstance(item['project_known'], bool):
+            raise ValueError('invalid project_known')
         updated = _utc(item.get('updated'))
         path = kb._find(platform, item['chat_id'])
         old = parse(path.read_text(encoding='utf-8')) if path else None
-        if not old or updated > old[0].updated or (data.get('export') is not True and (item['archived'] != old[0].archived or item.get('project') != old[0].project)):
+        if not old or updated > old[0].updated or (data.get('export') is not True and (item['archived'] != old[0].archived or (item.get('project_known') is not False and item.get('project') != old[0].project))):
             needed.append(item['chat_id'])
     return {'needed': needed}
 

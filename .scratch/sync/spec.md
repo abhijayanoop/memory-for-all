@@ -133,7 +133,7 @@ The program runs with one command (`memoryforall serve`) and listens only on my 
 
 A small sync module over `KnowledgeBase`, exposed as three local HTTP endpoints by `serve`:
 
-1. **needs**: in `{platform, items: [{chat_id, updated, archived, project}]}`; out `{needed: [chat_id]}`. A chat is needed when it has no file, the incoming `updated` is newer, or `archived`/`project` differ.
+1. **needs**: in `{platform, items: [{chat_id, updated, archived, project, project_known?}]}`; out `{needed: [chat_id]}`. A chat is needed when it has no file, the incoming `updated` is newer, or `archived`/known `project` differ. When `project_known` is false, preserve existing project metadata on save.
 2. **save**: in `{conversation}`; out `{result: created|updated|renamed+updated|unchanged}` or a rejection with the validation reason. It calls the existing save action.
 3. **finish**: in `{platform, outcome: ok|degraded|interrupted|logged_out, reason?, watermark?, full_list?: [chat_id]}`; out the stored sync state.
    - `ok` with `watermark` records it as the Platform's "synced through" time. The watermark is only advanced by a run that completed.
@@ -177,7 +177,7 @@ One action: `syncPlatform(platform, deps)`, with `deps = {fetch, program, clock,
 - **Claude:**
   - Base `/api`, session cookie only.
   - `/api/organizations` → the saved organization (see below).
-  - List `/organizations/{org}/chat_conversations`: `uuid`, `name`, `created_at`, `updated_at`, `is_archived`, `project_uuid`.
+  - List `/organizations/{org}/chat_conversations`: `uuid`, `name`, `created_at`, `updated_at`, `is_archived`; `project_uuid` is optional because live responses can omit it. A missing field means project membership is unknown, not that the chat has no project.
   - Fetch with `tree=True&rendering_mode=messages`. Walk from `current_leaf_message_uuid` through `parent_message_uuid` to the root.
   - Text comes from `content[]` text blocks, or `text` when `content` is absent. Other block types are dropped.
   - `human` becomes user. Attachment and file names become attachment lines.

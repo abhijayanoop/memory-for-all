@@ -10,6 +10,15 @@ test('Claude accepts conversations without a project field', async () => {
   expect(program.finishes[0].outcome).toBe('ok');
 });
 
+test('Claude preserves a known project when the list omits project membership', async () => {
+  const { FakeProgram } = await import('./fake-program');
+  const program = new FakeProgram();
+  program.saved.set('one',{chat_id:'one',updated:'2025-01-01T00:00:00Z',archived:false,project:'Work'});
+  const item = {uuid:'one',name:'Chat',created_at:'2025-01-01T00:00:00Z',updated_at:'2025-01-02T00:00:00Z',is_archived:false};
+  await syncPlatform('claude',{fetch:async (path:string)=>new Response(JSON.stringify(path === '/api/organizations' ? [{uuid:'org'}] : path.includes('?') ? {current_leaf_message_uuid:null,chat_messages:[]} : [item])),program,clock:{sleep:async()=>{},now:()=>0},settings:{}});
+  expect(program.saved.get('one')).toMatchObject({updated:'2025-01-02T00:00:00Z',project:'Work'});
+});
+
 test('Claude accepts its root parent sentinel', async () => {
   const { claudeReader } = await import('../src/claude');
   const chat = claudeReader().convert({}, {current_leaf_message_uuid:'a',chat_messages:[{uuid:'a',parent_message_uuid:'00000000-0000-4000-8000-000000000000',sender:'human',text:'Hello'}]});
