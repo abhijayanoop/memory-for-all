@@ -234,3 +234,11 @@ def test_finish_coalesces_refreshes_and_recovers_from_failure(tmp_path, fake, ca
         httpd.shutdown()
         thread.join()
         httpd.server_close()
+
+
+def test_extension_can_read_state_with_post(server):
+    status, _, state = request(server, '/state', {})
+    assert status == 200
+    assert 'claude' in state and 'chatgpt' in state
+    assert request(server, '/state', {}, origin=None)[0] == 403
+    assert request(server, '/state', {}, origin='https://example.com')[0] == 403

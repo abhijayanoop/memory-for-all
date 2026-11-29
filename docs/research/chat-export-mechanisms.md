@@ -63,7 +63,7 @@ Net: both services restrict automated access. The official export is the only cl
 
 ## 4. Incremental sync
 
-- ChatGPT: list items expose `update_time` (and `create_time`) [V]. Keep a local map `id -> update_time`; page the list (newest first if ordering is available [I]; otherwise full list scan at 100 per page, cheap), and refetch only conversations whose `update_time` is greater than stored. Stop early only if ordering by update is confirmed.
+- ChatGPT: list items expose `update_time` (and `create_time`) [V]. Ordering by update alone does not establish that archive or project changes advance the update time; the accepted sync design scans every list page and fetches only needed conversations.
 - Claude: list returns `uuid` and `name` [V]; if list items also include `updated_at` (to be checked live [I]) use the same approach. If not, fall back to fetching each conversation, which is O(n) requests. Claude is linear (leaf plus parent chain), so compare `updated_at` or last message `uuid`.
 - Hashing the stored message count or `current_node` / `current_leaf_message_uuid` is a cheap secondary change check. [I]
 - Deletions: a conversation missing from the list means deleted or archived; decide whether to tombstone. [I]
@@ -100,7 +100,7 @@ Layered design:
 
 The default list's inclusion of archived chats and the complete set of rich-UI tags remain unverified: no live account responses were available for this implementation. The reader tests use synthetic snippets, not scrubbed snippets from the user's real answers. A live check is still needed before relying on archive discovery or exact rich-UI rendering.
 
-Project names and mark-only changes remain unverified live. The implementation tries ChatGPT `/backend-api/gizmos/{id}` and Claude `/api/organizations/{org}/projects`; neither endpoint nor its response shape has been confirmed in the user's session. A missing name falls back to its ID and is counted. The previously researched ChatGPT sidebar endpoint is `/backend-api/gizmos/snorlax/sidebar?conversations_per_gizmo=0&cursor=`; its response shape and completeness are also unverified. Whether either platform updates timestamps when chats are archived or moved is unknown. ChatGPT's required incremental watermark cutoff cannot discover mark-only changes in older list items; a full sync is needed until an independently verified metadata source or changed contract resolves this conflict.
+Project names and mark-only changes remain unverified live. The implementation tries ChatGPT `/backend-api/gizmos/{id}` and Claude `/api/organizations/{org}/projects`; neither endpoint nor its response shape has been confirmed in the user's session. A missing name falls back to its ID and is counted. The previously researched ChatGPT sidebar endpoint is `/backend-api/gizmos/snorlax/sidebar?conversations_per_gizmo=0&cursor=`; its response shape and completeness are also unverified. Whether either platform updates timestamps when chats are archived or moved is unknown. The accepted design scans every ChatGPT list page on each sync to detect mark-only changes among returned items, then fetches full contents only for needed chats. This increases list requests; whether archived chats appear in the list still needs live verification.
 
 ### Export ZIP verification (2026-11-28)
 

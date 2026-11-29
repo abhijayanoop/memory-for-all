@@ -2,7 +2,7 @@ import { createCoordinator } from './coordinator';
 const appError = 'App not running, start it with `memoryforall serve`';
 const state = async () => {
   let response: Response;
-  try { response = await fetch('http://127.0.0.1:8765/state'); } catch { throw new Error(appError); }
+  try { response = await fetch('http://127.0.0.1:8765/state', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch { throw new Error(appError); }
   if (!response.ok) throw new Error('Unable to read sync state');
   const data = await response.json();
   await chrome.action.setBadgeText({text:Object.values(data).some((s:any) => s.degraded_reason) ? '!' : ''});
@@ -42,7 +42,7 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     return true;
   }
   if (message.kind !== 'program') return;
-  fetch(`http://127.0.0.1:8765/${message.path}`, message.path === 'state' ? {} : {method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(message.body)})
+  fetch(`http://127.0.0.1:8765/${message.path}`, {method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(message.body ?? {})})
     .catch(() => { throw new Error(appError); })
     .then(async response => { const body = await response.json(); if (!response.ok) throw new Error(body.error || 'Program request failed'); return body; })
     .then(async body => { if (message.path === 'finish') await state(); return body; })

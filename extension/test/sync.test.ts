@@ -1,6 +1,26 @@
 import { expect, test } from 'vitest';
 import { syncPlatform } from '../src/sync';
 
+test('Claude accepts conversations without a project field', async () => {
+  const { FakeProgram } = await import('./fake-program');
+  const program = new FakeProgram();
+  const item = {uuid:'one',name:'Chat',created_at:'2025-01-01T00:00:00Z',updated_at:'2025-01-02T00:00:00Z',is_archived:false};
+  await syncPlatform('claude', {fetch:async (path:string) => new Response(JSON.stringify(path === '/api/organizations' ? [{uuid:'org'}] : path.includes('?') ? {current_leaf_message_uuid:null,chat_messages:[]} : [item])),program,clock:{sleep:async()=>{},now:()=>0},settings:{}});
+  expect(program.saved.get('one').project).toBeNull();
+  expect(program.finishes[0].outcome).toBe('ok');
+});
+
+test('Claude accepts its root parent sentinel', async () => {
+  const { claudeReader } = await import('../src/claude');
+  const chat = claudeReader().convert({}, {current_leaf_message_uuid:'a',chat_messages:[{uuid:'a',parent_message_uuid:'00000000-0000-4000-8000-000000000000',sender:'human',text:'Hello'}]});
+  expect(chat.messages).toEqual([{sender:'user',time:null,text:'Hello',attachments:[]}]);
+});
+
+test('Claude accepts an empty chat without a current leaf', async () => {
+  const { claudeReader } = await import('../src/claude');
+  expect(claudeReader().convert({}, {chat_messages:[]}).messages).toEqual([]);
+});
+
 test('Claude updates marks and uses the project name or unresolved id', async () => {
   const { FakeProgram } = await import('./fake-program');
   const program = new FakeProgram();
@@ -95,6 +115,15 @@ test('ChatGPT first sync saves the active visible branch and sends the full list
   expect(program.finishes[0].full_list).toEqual(['one']);
 });
 
+test('ChatGPT accepts string timestamps in the conversation list and messages', async () => {
+  const { chatgptReader } = await import('../src/chatgpt');
+  const reader = chatgptReader(null, true);
+  const [item] = await reader.list(async () => ({items:[{id:'one',title:'Chat',create_time:'2025-01-01T00:00:00Z',update_time:'2025-01-02T00:00:00Z',is_archived:false,gizmo_id:null}]}), {});
+  const chat = reader.convert(item, {current_node:'a',mapping:{a:{parent:null,message:{author:{role:'user'},create_time:'1735689600',content:{content_type:'text',parts:['Hi']}}}}});
+  expect(item).toMatchObject({created:'2025-01-01T00:00:00.000Z',updated:'2025-01-02T00:00:00.000Z'});
+  expect(chat.messages[0].time).toBe('2025-01-01T00:00:00.000Z');
+});
+
 test('ChatGPT incremental sync scans older metadata, while full sync reads all', async () => {
   const { FakeProgram } = await import('./fake-program');
   const program = new FakeProgram();
@@ -137,7 +166,7 @@ test('a malformed later chat preserves earlier saves and ignores extra fields', 
   const saved:any[] = [], finishes:any[] = [];
   const list = ['one','two'].map(uuid=>({uuid,name:uuid,created_at:'2025-01-01T00:00:00Z',updated_at:'2025-01-02T00:00:00Z',is_archived:false,project_uuid:null,extra:true}));
   const program = {needs:async ({items}:any)=>({needed:items.map((i:any)=>i.chat_id)}),save:async ({conversation}:any)=>saved.push(conversation),finish:async (body:any)=>finishes.push(body)};
-  await expect(syncPlatform('claude',{fetch:async (path:string)=>new Response(JSON.stringify(path.endsWith('organizations') ? [{uuid:'org',extra:true}] : path.includes('/one?') ? {current_leaf_message_uuid:null,chat_messages:[],extra:true} : path.includes('/two?') ? {chat_messages:[]} : list)),program,clock:{sleep:async()=>{},now:()=>0},settings:{}})).rejects.toThrow('chat: missing current_leaf_message_uuid');
+  await expect(syncPlatform('claude',{fetch:async (path:string)=>new Response(JSON.stringify(path.endsWith('organizations') ? [{uuid:'org',extra:true}] : path.includes('/one?') ? {current_leaf_message_uuid:null,chat_messages:[],extra:true} : path.includes('/two?') ? {chat_messages:[{uuid:'message',parent_message_uuid:null,sender:'human',text:'Hello'}]} : list)),program,clock:{sleep:async()=>{},now:()=>0},settings:{}})).rejects.toThrow('chat: missing current_leaf_message_uuid');
   expect(saved.map(c=>c.chat_id)).toEqual(['one']);
   expect(finishes).toEqual([{platform:'claude',outcome:'degraded',reason:'chat: missing current_leaf_message_uuid'}]);
 });

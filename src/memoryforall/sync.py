@@ -81,7 +81,9 @@ def make_server(kb, port=DEFAULT_PORT):
                 if not isinstance(data, dict):
                     raise ValueError('request must be an object')
                 with lock:
-                    if self.path == '/save':
+                    if self.path == '/state':
+                        result = read_state(kb)
+                    elif self.path == '/save':
                         conversation = validate(data.get('conversation'))
                         path = kb._find(conversation.platform, conversation.chat_id) if data.get('export') is True else None
                         old = parse(path.read_text(encoding='utf-8'))[0] if path else None

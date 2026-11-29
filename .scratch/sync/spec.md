@@ -40,7 +40,7 @@ The program runs with one command (`memoryforall serve`) and listens only on my 
 11. As a user, I want the first Sync to save every Conversation I have, so that my whole history is in the Knowledge Base.
 12. As a user, I want later Syncs to fetch only chats that are new or changed since they were last saved, so that Sync is quick and light on the Platform.
 13. As a user, I want the program to decide which chats it needs, based on what is already saved, so that the files are the only record of what is synced (ADR 0001).
-14. As a user, I want ChatGPT's list read newest-updated first and stopped once it reaches chats older than my last completed Sync, so that a daily Sync costs a handful of calls, not hundreds.
+14. As a user, I want every ChatGPT list page checked on each Sync, so that archive and project changes are found even when a chat's update time stays the same. Only chats needing updates have their full contents fetched.
 15. As a user, I want an interrupted Sync to pick up where it left off next time, without missing older changed chats, so that a closed tab or a rate limit never leaves gaps.
 16. As a user, I want a chat that was archived, unarchived or moved into or out of a project to be updated even if its update time did not change, so that those marks stay correct.
 
@@ -61,7 +61,7 @@ The program runs with one command (`memoryforall serve`) and listens only on my 
 26. As a user, I want project chats saved with the project name in their file, keeping the usual Platform/month folders, so that I can tell which project a chat came from.
 27. As a user, I want a chat I deleted on the Platform to keep its file, marked "no longer on the Platform" with the date it was noticed, so that I never lose history by tidying up on the Platform.
 28. As a user, I want a chat that reappears (for example one I unarchived) marked as on the Platform again, so that the mark stays true.
-29. As a user, I want deleted chats detected only by a Sync that saw the whole list, so that an early-stopped incremental Sync never wrongly marks chats as gone.
+29. As a user, I want deleted chats detected only by a Sync that saw the whole list, so that an incomplete Sync never wrongly marks chats as gone.
 30. As a user, I want the search index refreshed in the background after a Sync, so that new chats are searchable without running `reindex` myself.
 
 ### Claude organization
@@ -151,11 +151,11 @@ One action: `syncPlatform(platform, deps)`, with `deps = {fetch, program, clock,
 
 - **Reader interface (one per Platform):** list the Conversations (with id, title, created, updated, archived, project), fetch one, convert a fetched or exported Conversation to the Platform-neutral form, and declare the required fields for each response. Endpoints and field checks live only in the Reader.
 - **Run steps:**
-  1. List. Claude: one call returns everything (live probe: 320 chats in one response), so every Claude run is a full list. ChatGPT: page with `offset`/`limit=100` in newest-updated order. Stop at the first item whose update time is not newer than the program's watermark. A first run (no watermark) or a user-chosen "Full sync" lists everything.
+  1. List. Claude: one call returns everything (live probe: 320 chats in one response), so every Claude run is a full list. ChatGPT: read every page with `offset`/`limit=100` in newest-updated order on every run, including ordinary and "Full sync" runs. This detects archive and project changes even when the update time is unchanged, at the cost of one list request per page. The needs step avoids fetching unchanged chat contents. Archive-list completeness remains subject to live verification.
   2. Ask **needs** in batches.
   3. Fetch each needed chat in list order, convert it, then **save**. Each chat is saved as soon as it is fetched, so an interruption keeps the work done.
   4. **finish**, with `full_list` only when the whole list was read. The watermark is the newest update time seen, sent only on `ok`.
-- **Interrupted runs:** because the watermark only advances on a completed run, the next run re-lists down to the old watermark. The needs step skips everything already saved, so the run resumes without gaps and without refetching.
+- **Interrupted runs:** because the watermark only advances on a completed run, the next run re-lists the whole available list. The needs step skips everything already saved, so the run resumes without gaps and without refetching.
 - **Pace:** sequential, at least 500 ms between requests to the Platform. On HTTP 429, wait for `Retry-After` (30 s if absent) and retry, up to 3 times per request. After that, `finish` with `interrupted`. These numbers are constants in one place.
 - **Errors:**
   - 401/403 or a login page → `logged_out` ("please log in to <Platform>"), not degraded.
@@ -205,7 +205,7 @@ One action: `syncPlatform(platform, deps)`, with `deps = {fetch, program, clock,
 
   Cases:
   - first sync saves all;
-  - incremental ChatGPT stops at the watermark;
+  - ChatGPT scans all list pages and fetches conversation details only for items the program needs, including older items with changed archive or project marks;
   - an interrupted run resumes with no gap and no refetch;
   - archived/project changes are picked up;
   - active-branch walk on a branched fixture for each Platform;
@@ -235,7 +235,7 @@ One action: `syncPlatform(platform, deps)`, with `deps = {fetch, program, clock,
   - `archived`/`project` round-trip in `parse`/`render`, and files without them still parse.
 - **Contract:** the shared handshake fixtures are sent by the TypeScript fake-program tests and replayed against the Python server in pytest, asserting the same answers.
 - **Prior art:** `tests/test_import.py` (save rules, mark gone/present, counts), `tests/test_rebuild.py` (refresh after file changes), `tests/conftest.py` (fake embedder). The prototype's `prototype/convert.py` shows the ChatGPT tree walk and Claude message reading to match, but it is not test code. The extension has no prior tests; this spec sets up its test runner.
-- **Manual live check** (not automated, listed in the PR): one live Sync of each Platform on the user's account. It confirms 320 Claude chats, an incremental ChatGPT run stopping early, an archived and a project chat marked, and a deliberately renamed required field producing the banner and a report.
+- **Manual live check** (not automated, listed in the PR): one live Sync of each Platform on the user's account. It confirms 320 Claude chats, a subsequent ChatGPT run scanning every list page without refetching unchanged chat contents, an archived and a project chat marked, and a deliberately renamed required field producing the banner and a report.
 
 ## Out of Scope
 

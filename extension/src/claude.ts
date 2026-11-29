@@ -5,7 +5,7 @@ export interface Reader {
   required: Record<string, string[]>;
   unresolvedProjects?: number;
 }
-const required = {organization:['uuid'], list:['uuid','name','created_at','updated_at','is_archived','project_uuid'], chat:['current_leaf_message_uuid','chat_messages'], message:['uuid','parent_message_uuid','sender']};
+const required = {organization:['uuid'], list:['uuid','name','created_at','updated_at','is_archived'], chat:['current_leaf_message_uuid','chat_messages'], message:['uuid','parent_message_uuid','sender']};
 function check(object:any, fields:string[], step:string) {
   if (!object || typeof object !== 'object') throw new Error(`${step}: expected object`);
   for (const field of fields) if (!(field in object)) throw new Error(`${step}: missing ${field}`);
@@ -36,18 +36,19 @@ export function claudeReader(): Reader {
       }
       return list.map((c:any) => {
         if (c.project_uuid && !names.has(c.project_uuid)) this.unresolvedProjects!++;
-        return {chat_id:c.uuid,title:c.name,created:c.created_at,updated:c.updated_at,archived:c.is_archived,project:names.get(c.project_uuid) ?? c.project_uuid};
+        // shortcut: missing project_uuid is treated as no project; verify membership if Claude changes its API.
+        return {chat_id:c.uuid,title:c.name,created:c.created_at,updated:c.updated_at,archived:c.is_archived,project:names.get(c.project_uuid) ?? c.project_uuid ?? null};
       });
     },
     fetch(get, item) { return get(`${base}/${encodeURIComponent(item.chat_id)}?tree=True&rendering_mode=messages`); },
     convert(item, chat) {
-      check(chat, required.chat, 'chat');
+      check(chat, Array.isArray(chat?.chat_messages) && chat.chat_messages.length === 0 ? ['chat_messages'] : required.chat, 'chat');
       if (!Array.isArray(chat.chat_messages)) throw new Error('chat: invalid chat_messages');
       const byId = new Map<string, any>();
       for (const m of chat.chat_messages) { check(m, required.message, 'message'); byId.set(m.uuid, m); }
       const chain: any[] = [], seen = new Set<string>();
       let id = chat.current_leaf_message_uuid;
-      while (id) {
+      while (id && id !== '00000000-0000-4000-8000-000000000000') {
         if (seen.has(id) || !byId.has(id)) throw new Error('chat: invalid message tree');
         seen.add(id); const message = byId.get(id); chain.push(message); id = message.parent_message_uuid;
       }

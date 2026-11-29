@@ -4,7 +4,7 @@ function check(value:any, fields:string[], step:string) {
   if (!value || typeof value !== 'object') throw new Error(`${step}: expected object`);
   for (const field of fields) if (!(field in value)) throw new Error(`${step}: missing ${field}`);
 }
-const date = (value:any) => value == null ? null : new Date(value * 1000).toISOString();
+const date = (value:any) => value == null ? null : new Date(typeof value === 'string' && value.trim() && !Number.isFinite(Number(value)) ? value : Number(value) * 1000).toISOString();
 function plain(text:string) {
   return text.replace(/<Entity\b[^>]*\bvalue="([^"]*)"[^>]*\/>/gi, '$1').replace(/<[^>]+>/g, '');
 }
