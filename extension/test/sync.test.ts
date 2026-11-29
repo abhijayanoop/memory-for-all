@@ -80,7 +80,7 @@ test('archiving an already synced ChatGPT conversation keeps it present and upda
     if (path === '/api/auth/session') return new Response(JSON.stringify({accessToken:'token'}));
     if (path.startsWith('/backend-api/conversations?')) {
       const archived = new URLSearchParams(path.split('?')[1]).get('is_archived') === 'true';
-      return new Response(JSON.stringify({items:archived === item.is_archived ? [item] : []}));
+      return new Response(JSON.stringify({items:archived === item.is_archived ? [item] : [],total:archived === item.is_archived ? 1 : 0}));
     }
     return new Response(JSON.stringify({current_node:null,mapping:{}}));
   },program,clock:{sleep:async()=>{},now:()=>0},settings:{}};
@@ -102,7 +102,7 @@ test('first Claude sync saves the active branch and finishes with the full list'
   await syncPlatform('claude', {fetch: async (path:string) => new Response(JSON.stringify(path === '/api/organizations' ? [{uuid:'org-1'}] : path.includes('?') ? chat : chats)), program: {needs: async ({items}:any) => ({needed:items.map((i:any)=>i.chat_id)}), save: async ({conversation}:any) => {saved.push(conversation); return {result:'created'}}, finish: async (body:any) => {finishes.push(body); return {}}}, clock:{sleep:async()=>{}, now:()=>0}, settings:{}});
   expect(saved).toHaveLength(1);
   expect(saved[0].messages).toEqual([{sender:'user',time:null,text:'Question',attachments:[]},{sender:'assistant',time:null,text:'Answer',attachments:['notes.txt','image.png']}]);
-  expect(finishes).toEqual([{platform:'claude',outcome:'ok',watermark:'2025-01-02T00:00:00Z',full_list:['chat-1']}]);
+  expect(finishes).toEqual([{platform:'claude',outcome:'ok',watermark:'2025-01-02T00:00:00Z',full_list:['chat-1'],organization:'org-1'}]);
 });
 
 test('a malformed list stops without marking chats gone', async () => {
@@ -138,7 +138,7 @@ test('ChatGPT first sync saves the active visible branch and sends the full list
   const program = new FakeProgram();
   const item = {id:'one',title:'Example',create_time:1735689600,update_time:1735776000,is_archived:false,gizmo_id:null};
   const chat = {current_node:'a',mapping:{root:{parent:null,message:null},u:{parent:'root',message:{author:{role:'user'},create_time:1735689600,content:{content_type:'text',parts:['Question']},metadata:{}}},old:{parent:'u',message:{author:{role:'assistant'},content:{content_type:'text',parts:['Old']},metadata:{}}},hidden:{parent:'u',message:{author:{role:'assistant'},content:{content_type:'text',parts:['Hidden']},metadata:{is_visually_hidden_from_conversation:true}}},a:{parent:'hidden',message:{author:{role:'assistant'},content:{content_type:'multimodal_text',parts:['A <badge>badge</badge> <Entity value="London" />']},metadata:{attachments:[{name:'notes.txt'}]}}}}};
-  await syncPlatform('chatgpt',{fetch:async (path:string)=>new Response(JSON.stringify(path === '/api/auth/session' ? {accessToken:'token'} : path.startsWith('/backend-api/conversations?') ? {items:[item]} : chat)),program,clock:{sleep:async()=>{},now:()=>0},settings:{}});
+  await syncPlatform('chatgpt',{fetch:async (path:string)=>new Response(JSON.stringify(path === '/api/auth/session' ? {accessToken:'token'} : path.startsWith('/backend-api/conversations?') ? (path.includes('is_archived=true') ? {items:[],total:0} : {items:[item],total:1}) : chat)),program,clock:{sleep:async()=>{},now:()=>0},settings:{}});
   expect(program.saved.get('one').messages).toEqual([{sender:'user',time:'2025-01-01T00:00:00.000Z',text:'Question',attachments:[]},{sender:'assistant',time:null,text:'A badge London',attachments:['notes.txt']}]);
   expect(program.finishes[0].full_list).toEqual(['one']);
 });
@@ -157,7 +157,7 @@ test('ChatGPT incremental sync scans older metadata, while full sync reads all',
   const program = new FakeProgram();
   const items = Array.from({length:101}, (_,i) => ({id:`chat-${i}`,title:'Chat',create_time:1735689600,update_time:1736000000-i,is_archived:false,gizmo_id:null}));
   let pages = 0;
-  const deps = {fetch:async (path:string, init:any) => {if (path === '/api/auth/session') return new Response(JSON.stringify({accessToken:'secret'})); expect(init.headers.Authorization).toBe('Bearer secret'); if (path.startsWith('/backend-api/conversations?')) {pages++; const query = new URLSearchParams(path.split('?')[1]); const offset = Number(query.get('offset')); return new Response(JSON.stringify({items:query.get('is_archived') === 'true' ? [] : items.slice(offset,offset+100)}));} return new Response(JSON.stringify({current_node:null,mapping:{}}));},program:Object.assign(program,{state:async()=>({chatgpt:{watermark:new Date((1736000000-2)*1000).toISOString()}})}),clock:{sleep:async()=>{},now:()=>0},settings:{full:false}};
+  const deps = {fetch:async (path:string, init:any) => {if (path === '/api/auth/session') return new Response(JSON.stringify({accessToken:'secret'})); expect(init.headers.Authorization).toBe('Bearer secret'); if (path.startsWith('/backend-api/conversations?')) {pages++; const query = new URLSearchParams(path.split('?')[1]); const offset = Number(query.get('offset')); const archived = query.get('is_archived') === 'true'; return new Response(JSON.stringify({items:archived ? [] : items.slice(offset,offset+100),total:archived ? 0 : items.length}));} return new Response(JSON.stringify({current_node:null,mapping:{}}));},program:Object.assign(program,{state:async()=>({chatgpt:{watermark:new Date((1736000000-2)*1000).toISOString()}})}),clock:{sleep:async()=>{},now:()=>0},settings:{full:false}};
   await syncPlatform('chatgpt',deps);
   expect(pages).toBe(3);
   expect(program.saved.size).toBe(101);
@@ -166,6 +166,31 @@ test('ChatGPT incremental sync scans older metadata, while full sync reads all',
   await syncPlatform('chatgpt',deps);
   expect(pages).toBe(6);
   expect(program.finishes[1].full_list).toHaveLength(101);
+});
+
+test('an incomplete ChatGPT listing never marks missing chats gone', async () => {
+  const finishes:any[] = [];
+  const item = {id:'one',title:'Chat',create_time:1735689600,update_time:1735776000,is_archived:false,gizmo_id:null};
+  const deps = {fetch:async (path:string) => new Response(JSON.stringify(path === '/api/auth/session' ? {accessToken:'token'} : {items:[item],total:2})),program:{needs:async()=>({needed:[]}),finish:async (body:any)=>finishes.push(body)},clock:{sleep:async()=>{},now:()=>0},settings:{}};
+  await expect(syncPlatform('chatgpt',deps)).rejects.toThrow();
+  expect(finishes.every(body => !('full_list' in body))).toBe(true);
+});
+
+test('a changing ChatGPT total is treated as an incomplete list', async () => {
+  const items = Array.from({length:100}, (_,i) => ({id:`chat-${i}`,title:'Chat',create_time:1735689600,update_time:1735776000,is_archived:false,gizmo_id:null}));
+  const finishes:any[] = [];
+  const deps = {fetch:async (path:string) => new Response(JSON.stringify(path === '/api/auth/session' ? {accessToken:'token'} : path.includes('offset=0') ? {items,total:101} : {items:[],total:100})),program:{finish:async (body:any)=>finishes.push(body)},clock:{sleep:async()=>{},now:()=>0},settings:{}};
+  await expect(syncPlatform('chatgpt',deps)).rejects.toThrow('list: incomplete conversations');
+  expect(finishes.every(body => !('full_list' in body))).toBe(true);
+});
+
+test('a ChatGPT list without a total restores seen chats but cannot mark others gone', async () => {
+  const finishes:any[] = [];
+  const item = {id:'one',title:'Chat',create_time:1735689600,update_time:1735776000,is_archived:false,gizmo_id:null};
+  const deps = {fetch:async (path:string) => new Response(JSON.stringify(path === '/api/auth/session' ? {accessToken:'token'} : {items:[item]})),program:{needs:async()=>({needed:[]}),finish:async (body:any)=>finishes.push(body)},clock:{sleep:async()=>{},now:()=>0},settings:{}};
+  await syncPlatform('chatgpt',deps);
+  expect(finishes[0].present_list).toEqual(['one']);
+  expect(finishes[0]).not.toHaveProperty('full_list');
 });
 
 test('malformed visible ChatGPT messages are rejected, while non-text messages are ignored', async () => {
@@ -177,6 +202,20 @@ test('malformed visible ChatGPT messages are rejected, while non-text messages a
   }
   expect(reader.convert({}, chat({author:{role:'system'},content:{content_type:'text',parts:['x']}})).messages).toEqual([]);
   expect(reader.convert({}, chat({author:{role:'assistant'},content:{content_type:'image'}})).messages).toEqual([]);
+});
+
+test('malformed conversation trees do not silently discard messages', async () => {
+  const { chatgptReader } = await import('../src/chatgpt');
+  const { claudeReader } = await import('../src/claude');
+  expect(() => chatgptReader(null, false).convert({}, {current_node:'a',mapping:{a:{message:{author:{role:'user'},content:{content_type:'text',parts:['Hi']}}}}})).toThrow();
+  expect(() => claudeReader().convert({}, {current_leaf_message_uuid:null,chat_messages:[{uuid:'a',parent_message_uuid:null,sender:'human',text:'Hi'}]})).toThrow();
+});
+
+test('ChatGPT preserves angle brackets in ordinary message text', async () => {
+  const { chatgptReader } = await import('../src/chatgpt');
+  const message = {author:{role:'user'},content:{content_type:'text',parts:['Array<string> and a < b && c > d and <badge>example</badge>']}};
+  const chat = {current_node:'a',mapping:{a:{parent:null,message}}};
+  expect(chatgptReader(null, false).convert({}, chat).messages[0].text).toBe('Array<string> and a < b && c > d and <badge>example</badge>');
 });
 
 test('Claude rejects malformed content rather than saving an empty message', async () => {

@@ -1,11 +1,13 @@
 import { createCoordinator } from './coordinator';
+import { programAddress } from './program-address';
 const appError = 'App not running, start it with `memoryforall serve`';
+const address = async (path:string) => programAddress((await chrome.storage.local.get('serverPort')).serverPort, path);
 const state = async () => {
   let response: Response;
-  try { response = await fetch('http://127.0.0.1:8765/state', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch { throw new Error(appError); }
+  try { response = await fetch(await address('state'), {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); } catch { throw new Error(appError); }
   if (!response.ok) throw new Error('Unable to read sync state');
   const data = await response.json();
-  await chrome.action.setBadgeText({text:Object.values(data).some((s:any) => s.degraded_reason) ? '!' : ''});
+  await chrome.action.setBadgeText({text:Object.values(data).some((s:any) => s.degraded_reason || s.index_error) ? '!' : ''});
   return data;
 };
 const coordinator = createCoordinator(async (platform, full) => {
@@ -42,10 +44,10 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     return true;
   }
   if (message.kind !== 'program') return;
-  fetch(`http://127.0.0.1:8765/${message.path}`, {method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(message.body ?? {})})
+  address(message.path).then(url => fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(message.body ?? {})}))
     .catch(() => { throw new Error(appError); })
-    .then(async response => { const body = await response.json(); if (!response.ok) throw new Error(body.error || 'Program request failed'); return body; })
+    .then(async response => { const body = await response.json(); if (!response.ok) throw Object.assign(new Error(body.error || 'Program request failed'), {status:response.status}); return body; })
     .then(async body => { if (message.path === 'finish') await state(); return body; })
-    .then(body => reply({body}), error => reply({error:String(error)}));
+    .then(body => reply({body}), error => reply({error:String(error),status:error.status}));
   return true;
 });

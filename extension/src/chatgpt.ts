@@ -6,7 +6,7 @@ function check(value:any, fields:string[], step:string) {
 }
 const date = (value:any) => value == null ? null : new Date(typeof value === 'string' && value.trim() && !Number.isFinite(Number(value)) ? value : Number(value) * 1000).toISOString();
 function plain(text:string) {
-  return text.replace(/<Entity\b[^>]*\bvalue="([^"]*)"[^>]*\/>/gi, '$1').replace(/<[^>]+>/g, '');
+  return text.replace(/<Entity\b[^>]*\bvalue="([^"]*)"[^>]*\/>/gi, '$1').replace(/<\/?badge\b[^>]*>/gi, '');
 }
 export function chatgptReader(watermark:string | null, full:boolean): Reader & {fullList:boolean; unresolvedProjects:number} {
   return {
@@ -14,15 +14,28 @@ export function chatgptReader(watermark:string | null, full:boolean): Reader & {
     async list(get) {
       const byId = new Map<string, any>();
       for (const archived of [false, true]) {
+        let count = 0;
+        let total:number | undefined;
+        const seen = new Set<string>();
         for (let offset = 0;; offset += 100) {
           const page = await get(`/backend-api/conversations?offset=${offset}&limit=100&order=updated&is_archived=${archived}`);
           if (!Array.isArray(page?.items)) throw new Error('list: missing items');
+          if (page.has_missing_conversations === true) throw new Error('list: incomplete conversations');
+          if (typeof page.total !== 'number' || !Number.isInteger(page.total) || page.total < 0) this.fullList = false;
+          else if (total !== undefined && total !== page.total) throw new Error('list: incomplete conversations');
+          else total = page.total;
+          count += page.items.length;
           for (const c of page.items) {
             check(c, required.list, 'list');
+            if (seen.has(c.id)) throw new Error('list: duplicate conversation');
+            seen.add(c.id);
             const updated = date(c.update_time);
             byId.set(c.id, {chat_id:c.id,title:c.title,created:date(c.create_time),updated,archived:c.is_archived,project:c.gizmo_id});
           }
-          if (page.items.length < 100) break;
+          if (page.items.length < 100) {
+            if (typeof page.total === 'number' && count < page.total) throw new Error('list: incomplete conversations');
+            break;
+          }
         }
       }
       const items = [...byId.values()];
@@ -48,7 +61,9 @@ export function chatgptReader(watermark:string | null, full:boolean): Reader & {
       let id = chat.current_node;
       while (id) {
         if (seen.has(id) || !chat.mapping?.[id]) throw new Error('chat: invalid message tree');
-        seen.add(id); const node = chat.mapping[id]; chain.push(node.message); id = node.parent;
+        seen.add(id); const node = chat.mapping[id];
+        if (!('parent' in node) || (node.parent !== null && typeof node.parent !== 'string')) throw new Error('chat: invalid message tree');
+        chain.push(node.message); id = node.parent;
       }
       const messages = chain.reverse().filter(m => {
         if (m == null) return false;
@@ -59,7 +74,7 @@ export function chatgptReader(watermark:string | null, full:boolean): Reader & {
         if (!Array.isArray(m.content.parts)) throw new Error('message: invalid parts');
         return true;
       }).map(m => ({
-        sender:m.author.role, time:date(m.create_time), text:(m.content.parts || []).filter((p:any) => typeof p === 'string').map(plain).join('\n'),
+        sender:m.author.role, time:date(m.create_time), text:(m.content.parts || []).filter((p:any) => typeof p === 'string').map((p:string) => m.author.role === 'user' ? p : plain(p)).join('\n'),
         attachments:(m.metadata?.attachments || []).map((a:any) => a.name).filter((n:any) => typeof n === 'string')
       }));
       return {platform:'chatgpt',...item,messages};

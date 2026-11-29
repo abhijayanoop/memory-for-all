@@ -135,9 +135,11 @@ A small sync module over `KnowledgeBase`, exposed as three local HTTP endpoints 
 
 1. **needs**: in `{platform, items: [{chat_id, updated, archived, project, project_known?}]}`; out `{needed: [chat_id]}`. A chat is needed when it has no file, the incoming `updated` is newer, or `archived`/known `project` differ. When `project_known` is false, preserve existing project metadata on save.
 2. **save**: in `{conversation}`; out `{result: created|updated|renamed+updated|unchanged}` or a rejection with the validation reason. It calls the existing save action.
-3. **finish**: in `{platform, outcome: ok|degraded|interrupted|logged_out, reason?, watermark?, full_list?: [chat_id]}`; out the stored sync state.
+3. **finish**: in `{platform, outcome: ok|degraded|interrupted|logged_out, reason?, watermark?, full_list?: [chat_id], present_list?: [chat_id], organization?}`; out the stored sync state.
    - `ok` with `watermark` records it as the Platform's "synced through" time. The watermark is only advanced by a run that completed.
    - `full_list` (sent only when the run listed the whole Platform list) marks every saved chat of that Platform not in the list as gone (`mark_gone`, noticed now), and every chat in the list that was marked gone as present again.
+   - Claude supplies its organization id: reconciliation only marks chats previously observed in that organization as gone. Chats with unknown organization are not marked gone until observed there.
+   - `present_list` marks only seen chats present when list completeness cannot be established; it never marks unseen chats gone. Neither list is accepted for unsuccessful runs.
    - `degraded` records the reason and the time it started. Any later `ok` clears it.
    - After `finish`, the program starts a background index refresh (one at a time; if a refresh is already running, one more is queued).
 - A fourth read-only endpoint returns the sync state (per Platform: last good Sync, watermark, last counts, degraded reason and since when), which the popup and `status` use.
@@ -151,7 +153,7 @@ One action: `syncPlatform(platform, deps)`, with `deps = {fetch, program, clock,
 
 - **Reader interface (one per Platform):** list the Conversations (with id, title, created, updated, archived, project), fetch one, convert a fetched or exported Conversation to the Platform-neutral form, and declare the required fields for each response. Endpoints and field checks live only in the Reader.
 - **Run steps:**
-  1. List. Claude: one call returns everything (live probe: 320 chats in one response), so every Claude run is a full list. ChatGPT: read every page with `offset`/`limit=100` in newest-updated order on every run, including ordinary and "Full sync" runs. This detects archive and project changes even when the update time is unchanged, at the cost of one list request per page. The needs step avoids fetching unchanged chat contents. Archive-list completeness remains subject to live verification.
+  1. List. Claude: one call returns everything for the selected organization. ChatGPT: read every page of both active and archived lists with `offset`/`limit=100` in newest-updated order on every run. This detects archive and project changes even when the update time is unchanged. If totals are absent, treat the list as incomplete for gone detection; if a reported total is not reached or the response reports missing conversations, stop as degraded. The needs step avoids fetching unchanged chat contents. The private API's completeness signals remain subject to live verification.
   2. Ask **needs** in batches.
   3. Fetch each needed chat in list order, convert it, then **save**. Each chat is saved as soon as it is fetched, so an interruption keeps the work done.
   4. **finish**, with `full_list` only when the whole list was read. The watermark is the newest update time seen, sent only on `ok`.

@@ -69,6 +69,8 @@ export async function syncPlatform(platform: string, deps: any) {
     const finish:any = {platform, outcome:'ok'};
     if (list.length > needed.size) finish.unchanged = list.length - needed.size;
     if (platform === 'claude' || reader.fullList) finish.full_list = items.map((item:any) => item.chat_id);
+    else finish.present_list = items.map((item:any) => item.chat_id);
+    if (platform === 'claude') finish.organization = reader.organization;
     if (watermark) finish.watermark = watermark;
     if (reader.unresolvedProjects) finish.unresolved_projects = reader.unresolvedProjects;
     return await program.finish(finish);

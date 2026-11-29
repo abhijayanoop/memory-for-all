@@ -106,6 +106,115 @@ def test_finish_counts_skipped_unchanged(server):
     assert request(server, '/finish', {'platform': 'chatgpt', 'outcome': 'ok', 'unchanged': -1})[0] == 400
 
 
+def test_claude_organization_sync_only_marks_chats_in_that_organization(server, tmp_path):
+    chat = {'platform': 'claude', 'title': 'Chat', 'created': '2025-01-01T00:00:00Z',
+            'updated': '2025-01-02T00:00:00Z', 'messages': []}
+    for chat_id in ('one', 'two'):
+        assert request(server, '/save', {'conversation': chat | {'chat_id': chat_id}})[0] == 200
+    def finish(org, ids):
+        return request(server, '/finish', {'platform': 'claude', 'outcome': 'ok', 'organization': org, 'full_list': ids})
+    assert finish('org-one', ['one'])[0] == 200
+    assert finish('org-two', ['two'])[0] == 200
+    paths = {p.stem.rsplit('-', 1)[-1]: p for p in (tmp_path / 'claude').rglob('*.md')}
+    assert 'no longer on the Platform' not in paths['one'].read_text(encoding='utf-8')
+    assert finish('org-one', [])[0] == 200
+    assert 'no longer on the Platform' in paths['one'].read_text(encoding='utf-8')
+    assert 'no longer on the Platform' not in paths['two'].read_text(encoding='utf-8')
+    assert finish('org-one', ['one'])[0] == 200
+    assert 'status: on platform' in paths['one'].read_text(encoding='utf-8')
+
+
+def test_failed_sync_cannot_reconcile_a_partial_list(server, tmp_path):
+    chat = {'platform': 'claude', 'chat_id': 'one', 'title': 'Chat', 'created': '2025-01-01T00:00:00Z',
+            'updated': '2025-01-02T00:00:00Z', 'messages': []}
+    assert request(server, '/save', {'conversation': chat})[0] == 200
+    status, _, _ = request(server, '/finish', {'platform': 'claude', 'outcome': 'degraded', 'reason': 'partial', 'full_list': []})
+    assert status == 400
+    assert 'no longer on the Platform' not in next((tmp_path / 'claude').rglob('*.md')).read_text(encoding='utf-8')
+
+
+def test_present_list_restores_seen_chats_without_marking_others_gone(server, tmp_path):
+    chat = {'platform': 'chatgpt', 'title': 'Chat', 'created': '2025-01-01T00:00:00Z',
+            'updated': '2025-01-02T00:00:00Z', 'messages': []}
+    for chat_id in ('one', 'two'):
+        assert request(server, '/save', {'conversation': chat | {'chat_id': chat_id}})[0] == 200
+    assert request(server, '/finish', {'platform': 'chatgpt', 'outcome': 'ok', 'full_list': ['two']})[0] == 200
+    assert request(server, '/finish', {'platform': 'chatgpt', 'outcome': 'ok', 'present_list': ['one']})[0] == 200
+    for path in (tmp_path / 'chatgpt').rglob('*.md'):
+        assert 'no longer on the Platform' not in path.read_text(encoding='utf-8')
+
+
+def test_damaged_organization_state_does_not_block_sync(server, tmp_path):
+    folder = tmp_path / '.sync'
+    folder.mkdir(exist_ok=True)
+    (folder / 'state.json').write_text(json.dumps({'claude': {'organizations': 'damaged'}}), encoding='utf-8')
+    status, _, _ = request(server, '/finish', {'platform': 'claude', 'outcome': 'ok', 'organization': 'org', 'full_list': []})
+    assert status == 200
+
+
+def test_background_refresh_failure_is_visible_and_clears_after_retry(tmp_path, fake):
+    kb = KnowledgeBase(tmp_path, fake)
+    done = threading.Event()
+    def fail():
+        done.set()
+        raise RuntimeError('index failed')
+    kb.refresh_index = fail
+    httpd = make_server(kb, 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert request(httpd, '/finish', {'platform':'chatgpt','outcome':'ok'})[0] == 200
+        assert done.wait(5)
+        for _ in range(100):
+            state = request(httpd, '/state', {})[2]
+            if state['chatgpt'].get('index_error'):
+                break
+            threading.Event().wait(.02)
+        assert state['chatgpt']['index_error']
+        kb.refresh_index = lambda: None
+        assert request(httpd, '/finish', {'platform':'chatgpt','outcome':'ok'})[0] == 200
+        for _ in range(100):
+            state = request(httpd, '/state', {})[2]
+            if not state['chatgpt'].get('index_error'):
+                break
+            threading.Event().wait(.02)
+        assert state['chatgpt']['index_error'] is None
+    finally:
+        httpd.shutdown()
+        thread.join()
+        httpd.server_close()
+
+
+def test_index_state_write_failure_does_not_block_later_refresh(tmp_path, fake):
+    kb = KnowledgeBase(tmp_path, fake)
+    failed, refreshed = threading.Event(), threading.Event()
+    write = kb._write
+    calls = 0
+    def fail_once(path, content):
+        if 'refresh' in threading.current_thread().name and not failed.is_set():
+            failed.set()
+            raise OSError('temporary write failure')
+        return write(path, content)
+    def refresh():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            refreshed.set()
+    kb._write, kb.refresh_index = fail_once, refresh
+    httpd = make_server(kb, 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert request(httpd, '/finish', {'platform':'chatgpt','outcome':'ok'})[0] == 200
+        assert failed.wait(5)
+        assert request(httpd, '/finish', {'platform':'chatgpt','outcome':'ok'})[0] == 200
+        assert refreshed.wait(2)
+    finally:
+        httpd.shutdown()
+        thread.join()
+        httpd.server_close()
+
+
 def test_export_preserves_newer_chat_and_claude_project(server, tmp_path):
     chat = {'platform': 'claude', 'chat_id': 'one', 'title': 'First', 'created': '2025-01-01T00:00:00Z',
             'updated': '2025-01-02T00:00:00Z', 'messages': [], 'project': 'Work', 'archived': True}

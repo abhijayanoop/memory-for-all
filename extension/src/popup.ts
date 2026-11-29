@@ -25,7 +25,7 @@ const show = async () => {
       });
       reportButtons.append(button);
     }
-    banner.textContent = Object.entries(body).map(([platform, value]:[string, any]) => value.logged_out ? `please log in to ${platform === 'claude' ? 'claude.ai' : platform}` : value.degraded_reason ? `${platform} sync degraded since ${value.degraded_since}: ${value.degraded_reason}` : '').filter(Boolean).join('\n');
+    banner.textContent = [...Object.entries(body).map(([platform, value]:[string, any]) => value.logged_out ? `please log in to ${platform === 'claude' ? 'claude.ai' : platform}` : value.degraded_reason ? `${platform} sync degraded since ${value.degraded_since}: ${value.degraded_reason}` : ''), body.chatgpt?.index_error || body.claude?.index_error || ''].filter(Boolean).join('\n');
   } catch (error) { banner.textContent = error instanceof Error ? error.message : String(error); }
 };
 document.querySelector('#accept')!.addEventListener('click', () => chrome.storage.local.set({noticeAccepted:true, autoSync:true}));

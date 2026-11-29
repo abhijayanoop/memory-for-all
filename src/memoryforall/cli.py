@@ -269,6 +269,8 @@ def main(argv=None, embedder=None, embedders=EMBEDDERS, writer=None) -> int:
             else:
                 print(f"{pl} last good Sync: {state['last_good_sync'] or 'never'}")
         print(f"last refreshed: {kb.last_refreshed() or 'never'}")
+        if sync_state['chatgpt'].get('index_error') or sync_state['claude'].get('index_error'):
+            print(sync_state['chatgpt'].get('index_error') or sync_state['claude']['index_error'])
         print(modes_text(s))
         print(f"index model: {live or 'none'}" + (f" (re-embed pending to {kb.embedder.name})" if pending else ""))
         for key in sorted(set(KEYS.values())):
