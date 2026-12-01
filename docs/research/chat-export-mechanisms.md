@@ -63,7 +63,7 @@ Net: both services restrict automated access. The official export is the only cl
 
 ## 4. Incremental sync
 
-- ChatGPT: list items expose `update_time` (and `create_time`) [V]. Keep a local map `id -> update_time`; page the list (newest first if ordering is available [I]; otherwise full list scan at 100 per page, cheap), and refetch only conversations whose `update_time` is greater than stored. Stop early only if ordering by update is confirmed.
+- ChatGPT: list items expose `update_time` (and `create_time`) [V]. Ordering by update alone does not establish that archive or project changes advance the update time; the accepted sync design scans every list page and fetches only needed conversations.
 - Claude: list returns `uuid` and `name` [V]; if list items also include `updated_at` (to be checked live [I]) use the same approach. If not, fall back to fetching each conversation, which is O(n) requests. Claude is linear (leaf plus parent chain), so compare `updated_at` or last message `uuid`.
 - Hashing the stored message count or `current_node` / `current_leaf_message_uuid` is a cheap secondary change check. [I]
 - Deletions: a conversation missing from the list means deleted or archived; decide whether to tombstone. [I]
@@ -95,3 +95,13 @@ Layered design:
 - `/api/organizations` returned 2 orgs. The Reader must pick the right one, not blindly `[0]`.
 - Single chat has `chat_messages[]` with both `text` and `content`, plus `parent_message_uuid`, `index`, `attachments`, `files`.
 - ChatGPT probe [V]: base path `/backend-api` works with the session token. List items have `update_time`, `create_time`, `is_archived`, `gizmo_id`, `snippet`. `order=updated` accepted and equals the default order (newest updated first). Single chat returns `mapping` + `current_node`. The test account had only 6 chats, so large-history speed and rate limits are untested.
+
+### ChatGPT reader verification (2026-11-28)
+
+The default list's inclusion of archived chats and the complete set of rich-UI tags remain unverified: no live account responses were available for this implementation. The reader tests use synthetic snippets, not scrubbed snippets from the user's real answers. A live check is still needed before relying on archive discovery or exact rich-UI rendering.
+
+Project names and mark-only changes remain unverified live. The implementation tries ChatGPT `/backend-api/gizmos/{id}` and Claude `/api/organizations/{org}/projects`; neither endpoint nor its response shape has been confirmed in the user's session. A missing name falls back to its ID and is counted. The previously researched ChatGPT sidebar endpoint is `/backend-api/gizmos/snorlax/sidebar?conversations_per_gizmo=0&cursor=`; its response shape and completeness are also unverified. Whether either platform updates timestamps when chats are archived or moved is unknown. The accepted design scans every ChatGPT list page on each sync to detect mark-only changes among returned items, then fetches full contents only for needed chats. This increases list requests; whether archived chats appear in the list still needs live verification.
+
+### Export ZIP verification (2026-11-28)
+
+Real export ZIPs were not available for either Platform. Secondary evidence describes a `conversations.json` array for ChatGPT and Claude; the exact ZIP paths and numbered shard names for both remain unverified. The importer accepts `conversations.json` and numbered `conversations-N.json` or `conversations_N.json` files. Verify these against real downloads before relying on large exports.

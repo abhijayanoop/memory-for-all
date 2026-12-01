@@ -97,3 +97,59 @@ def test_failed_rewrite_leaves_previous_file(tmp_path, monkeypatch):
 def test_empty_conversation_round_trip():
     c = validate(conv(messages=[]))
     assert parse(render(c)) == (c, "")
+
+
+def test_marks_round_trip_and_old_files_default():
+    c = validate(conv(archived=True, project='Project "A"'))
+    text = render(c)
+    assert 'archived: true\n' in text and 'project: "Project \\"A\\""\n' in text
+    assert parse(text) == (c, '')
+    old = render(validate(conv()))
+    assert 'archived:' not in old and 'project:' not in old
+    parsed, _ = parse(old)
+    assert parsed.archived is False and parsed.project is None
+
+
+def test_invalid_marks_are_rejected():
+    import pytest
+    for field, value in [('archived', None), ('archived', 1), ('project', True), ('project', 1)]:
+        with pytest.raises(ValueError, match=field):
+            validate(conv(**{field: value}))
+
+
+def test_changed_marks_resave_and_keep_notes(tmp_path):
+    kb = KnowledgeBase(tmp_path)
+    c = validate(conv())
+    assert kb.save(c) == 'created'
+    p = next(tmp_path.rglob('*.md'))
+    p.write_text(p.read_text(encoding='utf-8') + 'mine\n', encoding='utf-8')
+    c.archived = True
+    assert kb.save(c) == 'updated'
+    assert parse(p.read_text(encoding='utf-8')) == (c, 'mine\n')
+    before = p.read_bytes()
+    assert kb.save(c) == 'unchanged'
+    assert p.read_bytes() == before
+    c.project = 'Project'
+    assert kb.save(c) == 'updated'
+    c.updated = '2026-10-01T00:00:00Z'
+    c.archived = False
+    assert kb.save(c) == 'updated'
+    c.updated = '2026-10-03T00:00:00Z'
+    assert parse(p.read_text(encoding='utf-8')) == (c, 'mine\n')
+
+
+def test_older_metadata_update_preserves_raw_body(tmp_path):
+    kb = KnowledgeBase(tmp_path)
+    c = validate(conv(messages=[{'sender': 'user', 'text': 'before\n## My notes\nafter'},
+                                {'sender': 'assistant', 'text': 'later reply'}]))
+    kb.save(c)
+    p = next(tmp_path.rglob('*.md'))
+    with p.open('ab') as f:
+        f.write(b'actual notes\n')
+    body = p.read_bytes().split(b'\n---\n', 1)[1]
+    c.updated = '2026-10-01T00:00:00Z'
+    c.archived, c.project = True, 'Project'
+    assert kb.save(c) == 'updated'
+    saved = p.read_bytes()
+    assert saved.split(b'\n---\n', 1)[1] == body
+    assert b'archived: true\n' in saved and b'project: "Project"\n' in saved

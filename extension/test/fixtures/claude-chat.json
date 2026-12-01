@@ -1,0 +1,59 @@
+{
+  "uuid": "chat-recorded",
+  "name": "Example conversation",
+  "created_at": "2025-01-01T00:00:00Z",
+  "updated_at": "2025-01-02T00:00:00Z",
+  "is_archived": false,
+  "project_uuid": null,
+  "current_leaf_message_uuid": "message-3",
+  "chat_messages": [
+    {
+      "uuid": "message-1",
+      "parent_message_uuid": null,
+      "sender": "human",
+      "created_at": "2025-01-01T00:00:00Z",
+      "text": "Example text 1",
+      "content": [
+        {
+          "type": "text",
+          "text": "Example text 1",
+          "citations": []
+        }
+      ],
+      "attachments": [],
+      "files": []
+    },
+    {
+      "uuid": "message-2",
+      "parent_message_uuid": "message-1",
+      "sender": "assistant",
+      "created_at": "2025-01-01T00:00:00Z",
+      "text": "Example text 2",
+      "content": [
+        {
+          "type": "text",
+          "text": "Example text 2",
+          "citations": []
+        }
+      ],
+      "attachments": [],
+      "files": []
+    },
+    {
+      "uuid": "message-3",
+      "parent_message_uuid": "message-2",
+      "sender": "human",
+      "created_at": "2025-01-01T00:00:00Z",
+      "text": "Example text 3",
+      "content": [
+        {
+          "type": "text",
+          "text": "Example text 3",
+          "citations": []
+        }
+      ],
+      "attachments": [],
+      "files": []
+    }
+  ]
+}
