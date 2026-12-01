@@ -172,16 +172,17 @@ test('an incomplete ChatGPT listing never marks missing chats gone', async () =>
   const finishes:any[] = [];
   const item = {id:'one',title:'Chat',create_time:1735689600,update_time:1735776000,is_archived:false,gizmo_id:null};
   const deps = {fetch:async (path:string) => new Response(JSON.stringify(path === '/api/auth/session' ? {accessToken:'token'} : {items:[item],total:2})),program:{needs:async()=>({needed:[]}),finish:async (body:any)=>finishes.push(body)},clock:{sleep:async()=>{},now:()=>0},settings:{}};
-  await expect(syncPlatform('chatgpt',deps)).rejects.toThrow();
+  await expect(syncPlatform('chatgpt',deps)).rejects.toThrow('list: incomplete conversations (active: received 1 of 2, last page 1)');
   expect(finishes.every(body => !('full_list' in body))).toBe(true);
 });
 
-test('a changing ChatGPT total is treated as an incomplete list', async () => {
-  const items = Array.from({length:100}, (_,i) => ({id:`chat-${i}`,title:'Chat',create_time:1735689600,update_time:1735776000,is_archived:false,gizmo_id:null}));
+test('ChatGPT sync handles growing totals without marking unseen chats gone', async () => {
+  const items = Array.from({length:219}, (_,i) => ({id:`chat-${i}`,title:'Chat',create_time:1735689600,update_time:1735776000,is_archived:false,gizmo_id:null}));
   const finishes:any[] = [];
-  const deps = {fetch:async (path:string) => new Response(JSON.stringify(path === '/api/auth/session' ? {accessToken:'token'} : path.includes('offset=0') ? {items,total:101} : {items:[],total:100})),program:{finish:async (body:any)=>finishes.push(body)},clock:{sleep:async()=>{},now:()=>0},settings:{}};
-  await expect(syncPlatform('chatgpt',deps)).rejects.toThrow('list: incomplete conversations');
-  expect(finishes.every(body => !('full_list' in body))).toBe(true);
+  const deps = {fetch:async (path:string) => {if (path === '/api/auth/session') return new Response(JSON.stringify({accessToken:'token'})); const query = new URLSearchParams(path.split('?')[1]); const offset = Number(query.get('offset')); return new Response(JSON.stringify(query.get('is_archived') === 'true' ? {items:[],total:0} : {items:items.slice(offset,offset+100),total:Math.min(offset+101,219)}));},program:{needs:async()=>({needed:[]}),finish:async (body:any)=>finishes.push(body)},clock:{sleep:async()=>{},now:()=>0},settings:{}};
+  await syncPlatform('chatgpt',deps);
+  expect(finishes[0].present_list).toHaveLength(219);
+  expect(finishes[0]).not.toHaveProperty('full_list');
 });
 
 test('a ChatGPT list without a total restores seen chats but cannot mark others gone', async () => {

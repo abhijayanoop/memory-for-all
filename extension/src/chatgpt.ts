@@ -14,16 +14,20 @@ export function chatgptReader(watermark:string | null, full:boolean): Reader & {
     async list(get) {
       const byId = new Map<string, any>();
       for (const archived of [false, true]) {
+        const listName = archived ? 'archived' : 'active';
         let count = 0;
         let total:number | undefined;
+        let unstableTotal = false;
         const seen = new Set<string>();
-        for (let offset = 0;; offset += 100) {
+        for (let offset = 0;;) {
           const page = await get(`/backend-api/conversations?offset=${offset}&limit=100&order=updated&is_archived=${archived}`);
           if (!Array.isArray(page?.items)) throw new Error('list: missing items');
-          if (page.has_missing_conversations === true) throw new Error('list: incomplete conversations');
+          if (page.has_missing_conversations === true) throw new Error(`list: incomplete conversations (${listName}: API reports missing conversations)`);
           if (typeof page.total !== 'number' || !Number.isInteger(page.total) || page.total < 0) this.fullList = false;
-          else if (total !== undefined && total !== page.total) throw new Error('list: incomplete conversations');
-          else total = page.total;
+          else {
+            if (total !== undefined && total !== page.total) { unstableTotal = true; this.fullList = false; }
+            total = page.total;
+          }
           count += page.items.length;
           for (const c of page.items) {
             check(c, required.list, 'list');
@@ -33,9 +37,15 @@ export function chatgptReader(watermark:string | null, full:boolean): Reader & {
             byId.set(c.id, {chat_id:c.id,title:c.title,created:date(c.create_time),updated,archived:c.is_archived,project:c.gizmo_id});
           }
           if (page.items.length < 100) {
-            if (typeof page.total === 'number' && count < page.total) throw new Error('list: incomplete conversations');
+            if (unstableTotal) {
+              if (!page.items.length) break;
+              offset += page.items.length;
+              continue;
+            }
+            if (typeof page.total === 'number' && count < page.total) throw new Error(`list: incomplete conversations (${listName}: received ${count} of ${page.total}, last page ${page.items.length})`);
             break;
           }
+          offset += page.items.length;
         }
       }
       const items = [...byId.values()];
